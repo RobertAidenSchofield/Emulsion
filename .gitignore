@@ -1,0 +1,17 @@
+# Generated
+Filmy.xcodeproj/
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Large / third-party
+reference/
+m0/renders/
+m0/inputs/
+m0/harness/out/
+m0/harness/*.jpg
+tools/shelf-check/out/
+tools/spectral/data/
+m0/luts/

@@ -1,0 +1,167 @@
+diff --git a/crates/spektrafilm-cli/src/main.rs b/crates/spektrafilm-cli/src/main.rs
+index 58e67fd..a64c6bc 100644
+--- a/crates/spektrafilm-cli/src/main.rs
++++ b/crates/spektrafilm-cli/src/main.rs
+@@ -175,6 +175,12 @@ enum Commands {
+         /// LUT cube size (e.g. 33, 65).
+         #[arg(long, default_value = "33")]
+         size: u32,
++        /// Input encoding of the LUT domain: "srgb" (default), "displayp3", or "acescct" (scene-linear AP1).
++        #[arg(long, default_value = "srgb")]
++        input: String,
++        /// Output colour space: "srgb" (default) or "displayp3".
++        #[arg(long, default_value = "srgb")]
++        output_space: String,
+         /// Path to JSON params file for the film/paper look (Post edits excluded).
+         #[arg(long)]
+         params: Option<PathBuf>,
+@@ -286,11 +292,25 @@ fn main() -> Result<()> {
+             film,
+             paper,
+             size,
++            input,
++            output_space,
+             params,
+             output,
+             data_dir,
+         } => {
+-            cmd_export_lut(&film, paper.as_deref(), size, params.as_deref(), &output, &data_dir)?;
++            use spektrafilm_core::lut_export::{LutInput, LutOutput};
++            let lut_input = match input.to_ascii_lowercase().as_str() {
++                "srgb" => LutInput::Srgb,
++                "displayp3" => LutInput::DisplayP3,
++                "acescct" => LutInput::AcesCct,
++                other => anyhow::bail!("unknown --input {other:?} (use srgb, displayp3 or acescct)"),
++            };
++            let lut_output = match output_space.to_ascii_lowercase().as_str() {
++                "srgb" => LutOutput::Srgb,
++                "displayp3" => LutOutput::DisplayP3,
++                other => anyhow::bail!("unknown --output-space {other:?} (use srgb or displayp3)"),
++            };
++            cmd_export_lut(&film, paper.as_deref(), size, lut_input, lut_output, params.as_deref(), &output, &data_dir)?;
+         }
+     }
+ 
+@@ -663,6 +683,8 @@ fn cmd_export_lut(
+     film_name: &str,
+     paper_name: Option<&str>,
+     size: u32,
++    lut_input: spektrafilm_core::lut_export::LutInput,
++    lut_output: spektrafilm_core::lut_export::LutOutput,
+     params_file: Option<&Path>,
+     output: &Path,
+     data_dir: &Path,
+@@ -679,7 +701,7 @@ fn cmd_export_lut(
+         paper_name.or(film.info.target_print.as_deref())
+             .context("no paper specified and film has no target_print")?
+     };
+-    let cube = spektrafilm_core::lut_export::cube(data_dir, film_name, paper, params, size)
++    let cube = spektrafilm_core::lut_export::cube_with_spaces(data_dir, film_name, paper, params, size, lut_input, lut_output)
+         .map_err(anyhow::Error::msg)?;
+     std::fs::write(output, cube)
+         .with_context(|| format!("writing CUBE file: {}", output.display()))?;
+diff --git a/crates/spektrafilm-core/src/lut_export.rs b/crates/spektrafilm-core/src/lut_export.rs
+index 9aa211c..c828cdd 100644
+--- a/crates/spektrafilm-core/src/lut_export.rs
++++ b/crates/spektrafilm-core/src/lut_export.rs
+@@ -77,6 +77,34 @@ fn grid(size: u32) -> Result<ImageBuf, String> {
+     Ok(image)
+ }
+ 
++/// How the LUT's 0..1 input domain is encoded.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum LutInput {
++    /// sRGB-encoded (the default, and the only option upstream).
++    Srgb,
++    /// Display P3: P3 primaries with the sRGB transfer curve (camera viewfinder frames).
++    DisplayP3,
++    /// ACEScct log over AP1 primaries: for scene-linear sources such as RAW.
++    /// Mid-grey 0.18 sits at 0.4136 and the domain reaches ~222× linear.
++    AcesCct,
++}
++
++/// Colour space of the LUT's output values (always display-encoded with the sRGB curve).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum LutOutput {
++    Srgb,
++    DisplayP3,
++}
++
++/// ACEScct → linear (S-2016-001).
++fn acescct_decode(v: f64) -> f64 {
++    if v <= 0.155_251_141_552_511 {
++        (v - 0.072_905_534_195_835_5) / 10.540_237_741_654_5
++    } else {
++        2f64.powf(v * 17.52 - 9.72)
++    }
++}
++
+ /// Build one spectral pipeline and render the complete grid in one pass.
+ /// No photograph or GPU is required. The caller commits the completed text to disk.
+ pub fn cube(
+@@ -85,12 +113,42 @@ pub fn cube(
+     paper: &str,
+     params: RuntimeParams,
+     size: u32,
++) -> Result<String, String> {
++    cube_with_spaces(data, film, paper, params, size, LutInput::Srgb, LutOutput::Srgb)
++}
++
++pub fn cube_with_spaces(
++    data: &Path,
++    film: &str,
++    paper: &str,
++    params: RuntimeParams,
++    size: u32,
++    lut_input: LutInput,
++    lut_output: LutOutput,
+ ) -> Result<String, String> {
+     let mut input = grid(size)?;
+-    for value in &mut input.data {
+-        *value = spektrafilm_math::precision::srgb_decode(*value);
++    // Decode the grid to linear values in `input_space`; the pipeline takes it from there.
++    let input_space = match lut_input {
++        LutInput::Srgb | LutInput::DisplayP3 => {
++            for value in &mut input.data {
++                *value = spektrafilm_math::precision::srgb_decode(*value);
++            }
++            if lut_input == LutInput::Srgb { "sRGB" } else { "Display P3" }
++        }
++        LutInput::AcesCct => {
++            for value in &mut input.data {
++                *value = from_f64(acescct_decode(spektrafilm_math::precision::to_f64(*value)));
++            }
++            "ACEScg"
++        }
++    };
++    let mut params = per_pixel_params(params);
++    params.io.input_color_space = input_space.into();
++    params.io.output_color_space = match lut_output {
++        LutOutput::Srgb => "sRGB",
++        LutOutput::DisplayP3 => "Display P3",
+     }
+-    let params = per_pixel_params(params);
++    .into();
+     let scan_film = params.io.scan_film;
+     let print = if scan_film { film } else { paper };
+     let pipeline = Pipeline::new_with_spectral(
+@@ -105,9 +163,18 @@ pub fn cube(
+         if scan_film { "direct scan" } else { paper }
+     )
+     .replace(['"', '\n', '\r'], " ");
++    let input_note = match lut_input {
++        LutInput::Srgb => "sRGB encoded",
++        LutInput::DisplayP3 => "Display P3 encoded",
++        LutInput::AcesCct => "ACEScct (AP1, scene-linear 0.18 at 0.4136)",
++    };
++    let output_note = match lut_output {
++        LutOutput::Srgb => "sRGB encoded",
++        LutOutput::DisplayP3 => "Display P3 encoded",
++    };
+     let mut text = format!(
+         "# Created by Negs / spektrafilm\n\
+-         # Input: sRGB encoded, range 0..1. Output: sRGB encoded.\n\
++         # Input: {input_note}, range 0..1. Output: {output_note}.\n\
+          # Uses the current film/paper color and tone settings, including manual exposure.\n\
+          # Excludes auto exposure, grain, halation, scatter, highlight boost, glare,\n\
+          # diffusion, lens blur, sharpening, RAW development, resizing and Prep/Post edits.\n\
