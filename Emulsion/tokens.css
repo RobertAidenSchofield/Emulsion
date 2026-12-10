@@ -1,0 +1,118 @@
+/* Emulsion — generated from tokens.json */
+:root, [data-theme="dark"] {
+  --bg: #0e0e10; /* App background behind everything; the viewfinder sits on it in the camera. */
+  --surface: #18181b; /* Sheets, cards, the shelf and develop panels. */
+  --surface-raised: #232327; /* Controls at rest: chips, sliders' track area, segmented control background. */
+  --line: #2e2e33; /* Hairline dividers only; never the sole edge of a control. */
+  --line-strong: #6b6870; /* Borders of controls and unselected tiles (3:1 on bg and surface). */
+  --ink: #f4f2ee; /* Primary text and icons on bg, surface and surface-raised. */
+  --ink-muted: #a3a0a8; /* Secondary text: stock descriptions, captions, inactive tab labels, on bg/surface/surface-raised. */
+  --amber: #ffa630; /* The one accent: shutter ring, selected roll, active tab, slider fill, focus ring. Text in amber only on bg or surface. */
+  --on-amber: #1a1206; /* Text and icons on an amber fill. */
+  --amber-soft: #3a2a12; /* Selected-state tint behind a chip or tile; pair with amber-ink text. */
+  --amber-ink: #ffa630; /* Text on amber-soft. */
+  --layer-cyan: #3cc8d8; /* Emulsion layer colour: logo and the Clean & natural / Cinema category dots. Never for text or state. */
+  --layer-magenta: #e0559a; /* Emulsion layer colour: logo and the Vivid / Slide category dots. Never for text or state. */
+  --layer-yellow: #f2c94c; /* Emulsion layer colour: logo and the Warm & golden category dot. Never for text or state. */
+  --danger: #ff6b5e; /* Errors and destructive actions only (delete a roll). */
+  --scrim: rgba(0,0,0,0.55); /* Behind sheets and over the viewfinder edges to keep controls legible. */
+  --shadow-sheet: 0 -8px 32px rgba(0,0,0,0.5); /* Bottom sheets only; everything else is flat. */
+}
+[data-theme="light"] {
+  --bg: #f6f4f0;
+  --surface: #ffffff;
+  --surface-raised: #efece6;
+  --line: #ddd8cf;
+  --line-strong: #8c867d;
+  --ink: #16151a;
+  --ink-muted: #5e5a63;
+  --amber: #a85400;
+  --on-amber: #ffffff;
+  --amber-soft: #fbe7cc;
+  --amber-ink: #7a3e00;
+  --layer-cyan: #0e7c89;
+  --layer-magenta: #b0306e;
+  --layer-yellow: #8a6a00;
+  --danger: #c2382b;
+  --scrim: rgba(22,21,26,0.45);
+  --shadow-sheet: 0 -8px 32px rgba(22,21,26,0.12);
+}
+:root {
+  --space-1: 4px; /* Icon-to-label gap. */
+  --space-2: 8px; /* Between chips; inside compact controls. */
+  --space-3: 12px; /* Tile padding; slider row gaps. */
+  --space-4: 16px; /* Screen side margins; card padding. */
+  --space-6: 24px; /* Between sections on a sheet. */
+  --space-8: 32px; /* Above display titles; bottom bar safe spacing. */
+  --tap-min: 44px; /* Minimum touch target for every control. */
+  --radius-sm: 8px; /* Chips, small buttons, thumbnails in the roll. */
+  --radius-md: 14px; /* Stock tiles, cards, sliders' panels. */
+  --radius-lg: 22px; /* Sheets and the viewfinder frame corners. */
+  --radius-pill: 999px; /* Tab bar, segmented control, roll chips, shutter (a circle). */
+  --font-sans: -apple-system, "SF Pro Text", "SF Pro Display", system-ui, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-display: 700 34px/40px var(--font-sans); /* One per screen at most: Shelf and Roll headers. */
+  --text-title: 600 22px/28px var(--font-sans); /* Stock name on its detail sheet; section titles. */
+  --text-headline: 600 17px/22px var(--font-sans); /* Shelf group headings, list row titles. */
+  --text-body: 400 17px/22px var(--font-sans); /* Default reading text. */
+  --text-callout: 400 15px/20px var(--font-sans); /* Stock descriptions on tiles, helper text. */
+  --text-label: 600 13px/16px var(--font-sans); /* Control labels, tab labels, chip text. */
+  --text-edge: 600 11px/14px var(--font-mono); /* Uppercase film-edge details: frame counter, stock code, EV readout. Never for sentences. */
+  --text-readout: 500 15px/20px var(--font-mono); /* Numeric values beside sliders and in the viewfinder; tabular figures. */
+}
+.display {
+  font-family: var(--font-sans);
+  font-size: 34px;
+  line-height: 40px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.title {
+  font-family: var(--font-sans);
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.headline {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.callout {
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.edge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.readout {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+}

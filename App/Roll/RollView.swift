@@ -1,0 +1,283 @@
+import ImageIO
+import SwiftUI
+
+/// The Roll (Emulsion design, page 3): the current roll as a contact sheet, its best frames,
+/// and earlier rolls. Tap a frame to develop it; long-press to delete. On iPhone Duo's inner
+/// display open like a book, it becomes a light table: the roll on the left page, the frame
+/// under the loupe (Develop) on the right.
+struct RollView: View {
+    let model: CameraModel
+    /// Shown as a tab (no Done button) rather than a sheet.
+    var embedded = false
+
+    @State private var shots: [Shot] = []
+    @State private var selectedRoll: String?          // nil = the most recent roll
+    @State private var showBest = false
+    @State private var scores: [String: FrameScores.Score] = [:]
+    @State private var path: [Shot] = []
+    @State private var loupe: Shot?
+    @State private var rollTitle: String?
+    @Environment(\.dismiss) private var dismiss
+
+    /// Rolls with at least one frame on disk, newest first, plus loose frames from before rolls.
+    private var rolls: [FilmRoll] {
+        let onDisk = Set(shots.map(\.id))
+        var list = model.rolls.filter { $0.frames.contains(where: onDisk.contains) }
+            .sorted { ($0.frames.last ?? "") > ($1.frames.last ?? "") }
+        let inRolls = Set(model.rolls.flatMap(\.frames))
+        let loose = shots.filter { !inRolls.contains($0.id) }.map(\.id).sorted()
+        if !loose.isEmpty {
+            list.append(FilmRoll(id: "loose", stock: "", capacity: loose.count, frames: loose,
+                                 loadedAt: .distantPast, finishedAt: .distantPast))
+        }
+        return list
+    }
+
+    private var roll: FilmRoll? { rolls.first { $0.id == selectedRoll } ?? rolls.first }
+
+    /// The roll's frames on disk, in shooting order, with their frame numbers.
+    private var frames: [(number: Int, shot: Shot)] {
+        guard let roll else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: shots.map { ($0.id, $0) })
+        return roll.frames.enumerated().compactMap { i, id in byID[id].map { (i + 1, $0) } }
+    }
+
+    private var bestFrames: FrameScores.Best { FrameScores.best(scores) }
+    private var best: Set<String> { bestFrames.ids }
+
+    var body: some View {
+        GeometryReader { geo in
+            if let d = geo.reservedRegions(kind: .division).first?.frame, d.height > d.width {
+                // Light table: roll | crease | loupe.
+                HStack(spacing: 0) {
+                    NavigationStack { sheet(onOpen: { loupe = $0 }) }.frame(width: d.minX)
+                    Em.line.frame(width: max(d.width, 1))
+                    NavigationStack {
+                        if let loupe { DevelopView(shot: loupe, model: model).id(loupe.id) }
+                        else { ContentUnavailableView("Pick a frame", systemImage: "rectangle.on.rectangle",
+                                                     description: Text("It opens here, under the loupe.")) }
+                    }
+                    .environment(\.colorScheme, .dark)
+                }
+            } else {
+                NavigationStack(path: $path) {
+                    sheet(onOpen: { path.append($0) })
+                        .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model) }
+                }
+            }
+        }
+        .task(id: model.rollVersion) {
+            shots = RollStore.shots()
+            // `-EmulsionOpenNewest YES` (launch argument) opens the newest frame in Develop.
+            if UserDefaults.standard.bool(forKey: "EmulsionOpenNewest"), path.isEmpty, let first = frames.last?.shot {
+                path.append(first)
+            }
+        }
+        .task(id: "\(roll?.id ?? "")|\(model.rollVersion)") {
+            let current = frames.map(\.shot)
+            scores = await FrameScores.shared.cached(current.map(\.id))
+            scores = await FrameScores.shared.score(current)
+            // Titles and the roll's name come from Apple Intelligence, after the stars.
+            scores = await FrameScores.shared.title(current)
+            if let roll, roll.id != "loose" {
+                rollTitle = await FrameScores.shared.rollTitle(roll, filmName: model.catalogue?.stock(roll.stock)?.name ?? roll.stock)
+            } else {
+                rollTitle = nil
+            }
+        }
+    }
+
+    private func sheet(onOpen: @escaping (Shot) -> Void) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Em.space4) {
+                VStack(alignment: .leading, spacing: Em.space1) {
+                    Text("Roll").font(Em.display).padding(.top, embedded ? Em.space2 : 0)
+                    if let rollTitle { Text(rollTitle).font(Em.title).foregroundStyle(Em.ink) }
+                    if let roll { Text(caption(roll)).emEdge() }
+                }
+                if shots.isEmpty {
+                    ContentUnavailableView("No frames yet", systemImage: "film",
+                                           description: Text("Photos you take appear here as a contact sheet."))
+                } else {
+                    segmented
+                    contactSheet(onOpen: onOpen)
+                    if showBest, let note = bestFrames.note {
+                        Text(note).font(Em.callout).foregroundStyle(Em.inkMuted)
+                    }
+                    earlierRolls
+                }
+            }
+            .padding(.horizontal, Em.space4)
+            .padding(.bottom, Em.space8)
+        }
+        .background(Em.bg)
+        .foregroundStyle(Em.ink)
+        .toolbar {
+            if !embedded { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        // As a tab there is nothing in the bar: give its height to the content.
+        .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
+    }
+
+    private func caption(_ roll: FilmRoll) -> String {
+        if roll.id == "loose" { return "Loose frames · \(roll.frames.count)" }
+        let name = model.catalogue?.stock(roll.stock)?.shortName ?? roll.stock
+        let when = Calendar.current.isDateInToday(roll.loadedAt) ? "loaded today"
+            : "loaded " + roll.loadedAt.formatted(.dateTime.day().month(.abbreviated))
+        return "\(name) · \(roll.frames.count) of \(roll.capacity) · " + (roll.isFinished ? "finished" : when)
+    }
+
+    private var segmented: some View {
+        HStack(spacing: 0) {
+            ForEach([false, true], id: \.self) { b in
+                let on = showBest == b
+                Button { withAnimation(.easeOut(duration: 0.2)) { showBest = b } } label: {
+                    Text(b ? "Best frames" : "Contact sheet").font(Em.label)
+                        .foregroundStyle(on ? Em.ink : Em.inkMuted)
+                        .frame(maxWidth: .infinity, minHeight: Em.tapMin)
+                        .background(on ? Em.surface : .clear, in: .capsule)
+                }
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Em.surfaceRaised, in: .capsule)
+        .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
+    }
+
+    /// Dark card of frames whatever the theme: a contact sheet is a print of negatives.
+    private func contactSheet(onOpen: @escaping (Shot) -> Void) -> some View {
+        let shown = showBest ? frames.filter { best.contains($0.shot.id) } : frames
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Em.space3), count: 3), spacing: Em.space3) {
+            ForEach(shown, id: \.shot.id) { number, shot in
+                let isBest = best.contains(shot.id)
+                Button { onOpen(shot) } label: {
+                    VStack(alignment: .leading, spacing: Em.space1) {
+                        ShotThumbnail(shot: shot, version: model.rollVersion)
+                            .padding(isBest ? 3 : 0)
+                            .overlay(RoundedRectangle(cornerRadius: Em.radiusSm + 3).strokeBorder(isBest ? Em.amber : .clear, lineWidth: 2))
+                        Text(String(format: "%02d", number) + (isBest ? " ★" : ""))
+                            .font(Em.edge)
+                            .foregroundStyle(isBest ? Color(hex: 0xffa630) : Color(hex: 0xa3a0a8))
+                        if let title = scores[shot.id]?.title {
+                            Text(title).font(.caption2).foregroundStyle(Color(hex: 0xd6d3d9)).lineLimit(1)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button("Delete", systemImage: "trash", role: .destructive) {
+                        try? RollStore.delete(shot)
+                        shots = RollStore.shots()
+                    }
+                }
+                .accessibilityLabel("Frame \(number)\(scores[shot.id]?.title.map { ", " + $0 } ?? "")\(isBest ? ", best frame" : "")\(shot.isDeveloped ? "" : ", developing")")
+            }
+        }
+        .padding(Em.space3)
+        .background(Color(hex: 0x18181b), in: .rect(cornerRadius: Em.radiusMd))
+        .overlay {
+            if showBest && shown.isEmpty {
+                Text(scores.isEmpty ? "Scoring frames…" : "No standout frames on this roll yet.")
+                    .font(Em.callout).foregroundStyle(Color(hex: 0xa3a0a8)).padding(Em.space6)
+            }
+        }
+
+    }
+
+    @ViewBuilder private var earlierRolls: some View {
+        let others = rolls.filter { $0.id != roll?.id }
+        if !others.isEmpty {
+            Text(roll?.id == rolls.first?.id ? "Earlier rolls" : "Other rolls").font(Em.title).padding(.top, Em.space2)
+            VStack(spacing: 0) {
+                ForEach(Array(others.enumerated()), id: \.element.id) { i, r in
+                    Button { withAnimation(.easeOut(duration: 0.2)) { selectedRoll = r.id; showBest = false } } label: {
+                        HStack(spacing: Em.space3) {
+                            RollCover(roll: r, shots: shots)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(r.id == "loose" ? "Loose frames" : (model.catalogue?.stock(r.stock)?.name ?? r.stock))
+                                    .font(Em.headline)
+                                Text("\(r.frames.count) frames · \(r.id == "loose" ? "before rolls" : (r.isFinished ? "finished" : "in progress"))")
+                                    .font(Em.callout).foregroundStyle(Em.inkMuted)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(Em.inkMuted)
+                        }
+                        .padding(Em.space3)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    if i < others.count - 1 { Em.line.frame(height: 1).padding(.leading, Em.space3) }
+                }
+            }
+            .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+            .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
+            if selectedRoll != nil && selectedRoll != rolls.first?.id {
+                Button("Back to the latest roll") { selectedRoll = nil }.buttonStyle(EmButtonStyle(kind: .plain))
+            }
+        }
+    }
+}
+
+/// A roll's first frame as its cover.
+private struct RollCover: View {
+    let roll: FilmRoll
+    let shots: [Shot]
+    @State private var image: CGImage?
+
+    var body: some View {
+        Group {
+            if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() } else { Em.surfaceRaised }
+        }
+        .frame(width: 52, height: 52)
+        .clipShape(.rect(cornerRadius: Em.radiusSm))
+        .task(id: roll.id) {
+            if let shot = shots.first(where: { roll.frames.first == $0.id }) {
+                image = await Thumbnails.load(shot.isDeveloped ? shot.jpeg : shot.dng, maxPixels: 160)
+            }
+        }
+    }
+}
+
+/// One frame: the developed JPEG, or the RAW's own preview while it develops.
+struct ShotThumbnail: View {
+    let shot: Shot
+    let version: Int
+    @State private var image: CGImage?
+
+    var body: some View {
+        Color(hex: 0x232327)
+            .aspectRatio(3 / 2, contentMode: .fit)
+            .overlay {
+                if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() }
+            }
+            .overlay { if !shot.isDeveloped { ProgressView().tint(.white) } }
+            .clipShape(.rect(cornerRadius: Em.radiusSm))
+            .task(id: "\(shot.id)|\(version)") {
+                image = await Thumbnails.load(shot.isDeveloped ? shot.jpeg : shot.dng, maxPixels: 360)
+            }
+    }
+}
+
+extension Color {
+    /// A fixed colour (no theme): the contact sheet stays dark in the light library.
+    init(hex: UInt32) { self.init(uiColor: UIColor(hex: hex)) }
+}
+
+/// Small images read off the main thread (embedded previews when the file has one).
+enum Thumbnails {
+    static func load(_ url: URL, maxPixels: Int) async -> CGImage? {
+        await Task.detached(priority: .userInitiated) { () -> SendableImage? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(SendableImage.init)
+        }.value?.image
+    }
+}
+
+struct SendableImage: @unchecked Sendable { let image: CGImage }

@@ -1,10 +1,10 @@
 import SwiftUI
 
 @main
-struct FilmyApp: App {
+struct EmulsionApp: App {
     var body: some Scene {
         WindowGroup {
-            CameraScreen()
+            RootView()
         }
     }
 }

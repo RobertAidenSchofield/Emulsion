@@ -21,7 +21,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Warm, gentle slide colour.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "Agfachrome 100"
   },
   {
    "id": "agfa_agfachrome_200",
@@ -33,7 +40,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Warm slide colour, more grain.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "Agfachrome 200"
   },
   {
    "id": "agfa_agfachrome_50",
@@ -45,12 +59,19 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Slow slide film, soft warm colour.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "Agfachrome 50"
   },
   {
    "id": "cinestill_400d",
    "name": "CineStill 400D",
-   "group": "Experimental",
+   "group": "Cinema",
    "type": "negative",
    "use": "still",
    "channel": "color",
@@ -59,19 +80,33 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Cinema film for stills, daylight.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "400D"
   },
   {
    "id": "cinestill_800t",
    "name": "CineStill 800T",
-   "group": "Colour negative",
+   "group": "Cinema",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Night film with glowing red halos.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 2,
+    "grain": 3
+   },
+   "chipName": "800T"
   },
   {
    "id": "fotufilm_infrared_color",
@@ -85,7 +120,14 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "False-colour infrared look.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Infrared"
   },
   {
    "id": "fujifilm_64t_type_ii",
@@ -97,7 +139,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Tungsten slide film for lamplight.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "64T"
   },
   {
    "id": "fujifilm_acros_100_ii",
@@ -109,7 +158,14 @@
    "paper": "ilford_mgrc_deluxe_grade2",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Crisp black and white, deep skies.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "Acros II"
   },
   {
    "id": "fujifilm_astia_100f",
@@ -121,19 +177,32 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Soft slide film for skin.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "Astia 100F"
   },
   {
    "id": "fujifilm_c200",
    "name": "Fujifilm C200",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Cool everyday colour, crisp greens.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 2,
+    "grain": 2
+   }
   },
   {
    "id": "fujifilm_eterna_250",
@@ -145,7 +214,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Muted Fuji cinema colour.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 2
+   },
+   "chipName": "Eterna 250"
   },
   {
    "id": "fujifilm_eterna_250d",
@@ -157,7 +233,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Muted daylight cinema, cool greens.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 2
+   },
+   "chipName": "Eterna 250D"
   },
   {
    "id": "fujifilm_eterna_400",
@@ -169,7 +252,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Low-contrast cinema film for dim scenes.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 2
+   },
+   "chipName": "Eterna 400"
   },
   {
    "id": "fujifilm_eterna_500",
@@ -181,7 +271,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Fast, quiet cinema colour.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 3
+   },
+   "chipName": "Eterna 500"
   },
   {
    "id": "fujifilm_eterna_vivid_160",
@@ -193,7 +290,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Cinema film with livelier colour.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "Vivid 160"
   },
   {
    "id": "fujifilm_eterna_vivid_250d",
@@ -205,7 +309,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Bright daylight cinema colour.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "Vivid 250D"
   },
   {
    "id": "fujifilm_eterna_vivid_500",
@@ -217,7 +328,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Vivid colour for night shoots.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 3
+   },
+   "chipName": "Vivid 500"
   },
   {
    "id": "fujifilm_f64d",
@@ -229,67 +347,109 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Slow daylight cinema film, very clean.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "F-64D"
   },
   {
    "id": "fujifilm_pro_160c",
    "name": "Fujifilm Pro 160C",
-   "group": "Colour negative",
+   "group": "Vivid",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Contrasty Fuji colour for daylight.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Pro 160C"
   },
   {
    "id": "fujifilm_pro_160ns",
    "name": "Fujifilm Pro 160NS",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Cool, quiet colour for portraits.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 1
+   },
+   "chipName": "Pro 160NS"
   },
   {
    "id": "fujifilm_pro_160s",
    "name": "Fujifilm Pro 160S",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Neutral skin, soft and clean.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 1
+   },
+   "chipName": "Pro 160S"
   },
   {
    "id": "fujifilm_pro_400h",
    "name": "Fujifilm Pro 400H",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Airy pastels with green shadows.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 2
+   },
+   "chipName": "Pro 400H"
   },
   {
    "id": "fujifilm_pro_800z",
    "name": "Fujifilm Pro 800Z",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Clean colour for evening light.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 1,
+    "grain": 3
+   },
+   "chipName": "Pro 800Z"
   },
   {
    "id": "fujifilm_provia_100f",
@@ -301,7 +461,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Neutral slide film, deep blacks.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Provia 100F"
   },
   {
    "id": "fujifilm_provia_400f",
@@ -313,7 +480,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Faster slide film for dim light.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Provia 400F"
   },
   {
    "id": "fujifilm_provia_400x",
@@ -325,19 +499,32 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Fine-grain slide film at 400.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Provia 400X"
   },
   {
    "id": "fujifilm_reala_100",
    "name": "Fujifilm Superia Reala 100",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "True-to-life colour, fine grain.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 1
+   }
   },
   {
    "id": "fujifilm_reala_500d",
@@ -349,19 +536,32 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Natural cinema colour at 500.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 1,
+    "grain": 2
+   },
+   "chipName": "Reala 500D"
   },
   {
    "id": "fujifilm_reala_ace",
    "name": "Fujifilm Reala Ace",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Faithful colour, gentle contrast.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 1,
+    "grain": 1
+   }
   },
   {
    "id": "fujifilm_sensia_100",
@@ -373,7 +573,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Everyday slide colour.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Sensia 100"
   },
   {
    "id": "fujifilm_sensia_200",
@@ -385,7 +592,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Everyday slide film, a stop faster.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Sensia 200"
   },
   {
    "id": "fujifilm_sensia_400",
@@ -397,24 +611,37 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Fast everyday slide film.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Sensia 400"
   },
   {
    "id": "fujifilm_superia_1600",
    "name": "Fujifilm Superia 1600",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Fast and cool, made for the dark.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 2,
+    "grain": 3
+   }
   },
   {
    "id": "fujifilm_superia_200",
    "name": "Fujifilm Superia 200",
-   "group": "Experimental",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
@@ -423,19 +650,32 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Bright consumer colour, cool greens.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 2,
+    "grain": 2
+   }
   },
   {
    "id": "fujifilm_true_definition_400",
    "name": "Fujifilm True Definition 400",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Sharp, neutral colour at 400.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "TD 400"
   },
   {
    "id": "fujifilm_velvia_100",
@@ -447,7 +687,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Velvia saturation, a stop faster.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Velvia 100"
   },
   {
    "id": "fujifilm_velvia_100f",
@@ -459,7 +706,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Saturated but truer colour.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Velvia 100F"
   },
   {
    "id": "fujifilm_velvia_50",
@@ -471,19 +725,33 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Intense colour for landscapes.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Velvia 50"
   },
   {
    "id": "fujifilm_xtra_400",
    "name": "Fujifilm X-Tra 400",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "fujifilm_crystal_archive_typeii",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Cool, punchy everyday colour.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 2,
+    "grain": 3
+   },
+   "chipName": "X-Tra 400"
   },
   {
    "id": "harman_phoenix_200",
@@ -497,7 +765,14 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Raw, contrasty colour with big halos.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 3
+   },
+   "chipName": "Phoenix"
   },
   {
    "id": "ilford_delta_3200",
@@ -509,7 +784,14 @@
    "paper": "ilford_mgrc_deluxe_grade2",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Very fast, big grain for the dark.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 3
+   },
+   "chipName": "Delta 3200"
   },
   {
    "id": "ilford_fp4_plus",
@@ -521,7 +803,14 @@
    "paper": "ilford_mgrc_deluxe_grade2",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Fine-grain black and white for daylight.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "FP4"
   },
   {
    "id": "ilford_hp5_plus",
@@ -533,7 +822,14 @@
    "paper": "ilford_mgrc_deluxe_grade2",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Classic street black and white.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 3
+   },
+   "chipName": "HP5"
   },
   {
    "id": "kodak_aerochrome_1443",
@@ -547,19 +843,33 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Infrared: green leaves turn red.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Aerochrome"
   },
   {
    "id": "kodak_aerocolor_2460",
    "name": "Kodak Aerocolor IV 2460",
-   "group": "Colour negative",
+   "group": "Vivid",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Aerial film: deep blues, strong colour.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Aerocolor"
   },
   {
    "id": "kodak_doublex",
@@ -571,7 +881,14 @@
    "paper": "kodak_2302",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Cinema black and white, rich greys.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "Double-X"
   },
   {
    "id": "kodak_ektachrome_100",
@@ -583,31 +900,50 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Clean slide colour, cool and crisp.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Ektachrome"
   },
   {
    "id": "kodak_ektar_100",
    "name": "Kodak Ektar 100",
-   "group": "Colour negative",
+   "group": "Vivid",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Saturated colour, very fine grain.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 1
+   }
   },
   {
    "id": "kodak_gold_200",
    "name": "Kodak Gold 200",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Warm summer haze, a little grain.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 2,
+    "grain": 2
+   }
   },
   {
    "id": "kodak_kodachrome_200",
@@ -619,7 +955,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Faster Kodachrome, more grain.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Kodachrome 200"
   },
   {
    "id": "kodak_kodachrome_25",
@@ -631,7 +974,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Classic slide colour, extremely fine.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Kodachrome 25"
   },
   {
    "id": "kodak_kodachrome_64",
@@ -643,103 +993,160 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Warm reds and deep shadows.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 1
+   },
+   "chipName": "Kodachrome 64"
   },
   {
    "id": "kodak_kodacolor_100",
    "name": "Kodak Kodacolor 100",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Soft, warm colour from an older era.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 1,
+    "grain": 2
+   }
   },
   {
    "id": "kodak_portra_160",
    "name": "Kodak Portra 160",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Gentle and fine for daylight.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 1,
+    "grain": 1
+   }
   },
   {
    "id": "kodak_portra_400",
    "name": "Kodak Portra 400",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Golden skin tones, soft contrast.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 1,
+    "grain": 2
+   }
   },
   {
    "id": "kodak_portra_400nc",
    "name": "Kodak Portra 400NC",
-   "group": "Colour negative",
+   "group": "Clean & natural",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Natural colour, very low contrast.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 1,
+    "grain": 2
+   }
   },
   {
    "id": "kodak_portra_400vc",
    "name": "Kodak Portra 400VC",
-   "group": "Colour negative",
+   "group": "Vivid",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Portra with more colour and bite.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 2
+   }
   },
   {
    "id": "kodak_portra_800",
    "name": "Kodak Portra 800",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Warm skin in low light, more grain.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 2,
+    "grain": 3
+   }
   },
   {
    "id": "kodak_portra_800_push1",
    "name": "Kodak Portra 800 (Push 1)",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Portra 800 pushed a stop: punchier, grainier.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 2,
+    "grain": 3
+   },
+   "chipName": "800 Push 1"
   },
   {
    "id": "kodak_portra_800_push2",
    "name": "Kodak Portra 800 (Push 2)",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Pushed two stops for dark rooms.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 3
+   },
+   "chipName": "800 Push 2"
   },
   {
    "id": "kodak_tmax_100",
@@ -751,7 +1158,14 @@
    "paper": "ilford_mgrc_deluxe_grade2",
    "scanFilm": false,
    "flags": [],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Smooth, sharp black and white.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 1
+   },
+   "chipName": "T-Max 100"
   },
   {
    "id": "kodak_trix",
@@ -763,7 +1177,14 @@
    "paper": null,
    "scanFilm": true,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Tri-X reversal: bright, hard-edged.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Tri-X 7266"
   },
   {
    "id": "kodak_trix400_d76_8min",
@@ -775,19 +1196,32 @@
    "paper": "ilford_mgrc_deluxe_grade2",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Gritty Tri-X with punchy contrast.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 3,
+    "grain": 3
+   },
+   "chipName": "Tri-X 400"
   },
   {
    "id": "kodak_ultramax_400",
    "name": "Kodak Ultramax 400",
-   "group": "Colour negative",
+   "group": "Warm & golden",
    "type": "negative",
    "use": "still",
    "channel": "color",
    "paper": "kodak_portra_endura",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Everyday colour with a warm kick.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 2,
+    "grain": 3
+   }
   },
   {
    "id": "kodak_verita_200d",
@@ -799,7 +1233,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Daylight cinema colour, rich and even.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "Verita"
   },
   {
    "id": "kodak_vision3_200t",
@@ -811,7 +1252,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Tungsten cinema film for interiors.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 1,
+    "grain": 2
+   },
+   "chipName": "200T"
   },
   {
    "id": "kodak_vision3_250d",
@@ -823,7 +1271,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Daylight cinema look, soft highlights.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 1,
+    "grain": 2
+   },
+   "chipName": "250D"
   },
   {
    "id": "kodak_vision3_500t",
@@ -835,7 +1290,14 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Tungsten cinema film for night streets.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "500T"
   },
   {
    "id": "kodak_vision3_50d",
@@ -847,12 +1309,19 @@
    "paper": "kodak_2383",
    "scanFilm": false,
    "flags": [],
-   "source": "spektrafilm / Negs"
+   "source": "spektrafilm / Negs",
+   "tagline": "Daylight cinema stock, almost no grain.",
+   "scales": {
+    "warmth": 2,
+    "contrast": 1,
+    "grain": 1
+   },
+   "chipName": "50D"
   },
   {
    "id": "lomography_color_100",
    "name": "Lomography Color Negative 100",
-   "group": "Experimental",
+   "group": "Vivid",
    "type": "negative",
    "use": "still",
    "channel": "color",
@@ -861,7 +1330,14 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Bold toy-camera colour.",
+   "scales": {
+    "warmth": 3,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Lomo 100"
   },
   {
    "id": "lomography_lomochrome_metropolis",
@@ -875,7 +1351,14 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Muted colour, hard contrast.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 3,
+    "grain": 2
+   },
+   "chipName": "Metropolis"
   },
   {
    "id": "lomography_lomochrome_turquoise",
@@ -889,7 +1372,23 @@
    "flags": [
     "approximate"
    ],
-   "source": "Fotufilm (MUAStudio) via Negs"
+   "source": "Fotufilm (MUAStudio) via Negs",
+   "tagline": "Skies turn gold, warm turns blue.",
+   "scales": {
+    "warmth": 1,
+    "contrast": 2,
+    "grain": 2
+   },
+   "chipName": "Turquoise"
   }
+ ],
+ "groups": [
+  "Warm & golden",
+  "Clean & natural",
+  "Vivid",
+  "Cinema",
+  "Slide",
+  "Black & white",
+  "Experimental"
  ]
 }

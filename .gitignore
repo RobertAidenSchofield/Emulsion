@@ -1,5 +1,5 @@
 # Generated
-Filmy.xcodeproj/
+Emulsion.xcodeproj/
 build/
 DerivedData/
 *.xcuserstate
@@ -15,3 +15,5 @@ m0/harness/*.jpg
 tools/shelf-check/out/
 tools/spectral/data/
 m0/luts/
+tools/develop-check/out/
+__pycache__/

@@ -246,6 +246,52 @@ def export_print_expose(pipeline: SimulationPipeline, out: Path) -> dict:
     }
 
 
+def export_enlarger(pipeline: SimulationPipeline, out: Path) -> dict:
+    """Ingredients to rebuild the print-exposure weights on device for other filtrations
+    (Develop screen's Lab drawer): lamp, dichroic filters, neutral filter settings, paper
+    sensitivity and the mid-grey negative used for print-exposure normalisation."""
+    from spektrafilm.model.color_filters import custom_dichroic_filters
+    from spektrafilm.model.illuminants import standard_illuminant
+    stage = pipeline._printing_stage
+    e = stage._enlarger
+    if e.preflash_exposure > 0:
+        raise SystemExit("preflash not exported")
+    if e.print_exposure_compensation:
+        raise SystemExit("print exposure compensation not exported")
+    lamp = standard_illuminant(e.illuminant)
+    sensitivity = np.nan_to_num(10 ** stage._print.data.log_sensitivity)
+    midgray = np.asarray(stage._enlarger_service.density_spectral_midgray).reshape(-1)
+    return {
+        "lamp": write_f32(out / "enlarger_lamp.f32", lamp),
+        "filters": write_f32(out / "enlarger_filters.f32", custom_dichroic_filters.filters),  # Λ×3 (C, M, Y) transmittance
+        "neutral_cc": [float(e.c_filter_neutral), float(e.m_filter_neutral), float(e.y_filter_neutral)],
+        "paper_sensitivity": write_f32(out / "paper_sensitivity.f32", sensitivity),
+        # NaN where unmeasured: those wavelengths contribute no light (density_to_light).
+        "midgray_density": write_f32(out / "midgray_density.f32", midgray),
+        # 1 where the film's spectral density is measured; others pass no light.
+        "wavelength_mask": write_f32(out / "film_wavelength_mask.f32", (
+            ~(np.isnan(np.asarray(stage._film.data.channel_density)).any(axis=1)
+              | np.isnan(np.asarray(stage._film.data.base_density)))).astype(float)),
+        "normalize": bool(e.normalize_print_exposure),
+        "print_exposure": float(e.print_exposure),
+    }
+
+
+def print_weights_numpy(en: dict, pe: dict, out: Path, y_shift: float = 0, m_shift: float = 0) -> np.ndarray:
+    """Rebuild print_expose weights (Λ×3) from the enlarger ingredients — what the app does."""
+    c, m, y = en["neutral_cc"]
+    cc = np.array([c, m + m_shift, y + y_shift])
+    filters = load(out, en["filters"])
+    light = load(out, en["lamp"]) * np.prod(1 - (1 - filters) * (1 - 10 ** (-cc / 100)), axis=1)
+    sens = load(out, en["paper_sensitivity"])
+    factor = 1.0
+    if en["normalize"]:
+        transmitted = np.nan_to_num(10 ** -load(out, en["midgray_density"]) * light)
+        raw_mid = np.fmax(transmitted @ sens, 1e-10)
+        factor = 1 / np.exp(np.mean(np.log(raw_mid)))
+    return light[:, None] * sens * factor * load(out, en["wavelength_mask"])[:, None]
+
+
 def print_expose_numpy(d: dict, out: Path, cmy: np.ndarray) -> np.ndarray:
     density = cmy @ load(out, d["channel_density"]).T + load(out, d["base_density"])   # …×Λ
     raw = (10.0 ** -density) @ load(out, d["weights"]) + np.array(d["preflash"])
@@ -488,6 +534,7 @@ def main(out_root: Path, film: str, paper: str, image: Path | None) -> None:
         "print_develop": export_print_develop(pipeline, out),
         "scan": export_scan(pipeline, out),
     }
+    stages["enlarger"] = export_enlarger(pipeline, out)
     if stages["film_expose"]["highlight_boost_ev"] != 0:
         raise SystemExit("highlight boost is not exported yet")
     full = build_pipeline(film, paper)  # spatial parameters come from the non-lut_mode defaults
@@ -523,6 +570,11 @@ def main(out_root: Path, film: str, paper: str, image: Path | None) -> None:
         ("scan", scan_numpy, "cmy_print", "rgb_uncompressed"),
     ]
     manifest["checks"] = {}
+    rebuilt = print_weights_numpy(stages["enlarger"], stages["print_expose"], out)
+    exported = load(out, stages["print_expose"]["weights"])
+    rel = np.abs(rebuilt - exported).max() / np.abs(exported).max()
+    manifest["checks"]["enlarger_rebuild_rel"] = float(rel)
+    print(f"{film}: print weights rebuilt from enlarger ingredients  max rel error {rel:.2e}")
     for name, fn, src, dst in checks:
         err = np.abs(fn(stages[name], out, taps[src]) - taps[dst])
         manifest["checks"][name] = {"numpy_max_abs": float(err.max()), "numpy_mean_abs": float(err.mean())}

@@ -73,7 +73,9 @@ struct ScanTableParamsGPU {
 
 /// A stock ready for the full spectral render: per-pixel tables plus spatial data.
 struct SpectralStockFull: @unchecked Sendable {
-    let base: SpectralStock
+    var base: SpectralStock
+    /// For rebuilding look-dependent tables (nil for exports without the enlarger section).
+    let ingredients: LookIngredients?
     let spatial: SpatialManifest
     let scan: ScanLUTManifest
     let grainLayerTable: MTLBuffer
@@ -93,6 +95,10 @@ struct SpectralStockFull: @unchecked Sendable {
         }
         grainLayerTable = try buffer(spatial.grain.layer_table)
         scanTable = try buffer(scan.table)
+        let manifest = base.manifest
+        ingredients = try manifest.stages.enlarger.map {
+            try LookIngredients(directory: directory, manifest: manifest, enlarger: $0)
+        }
     }
 }
 
@@ -104,6 +110,12 @@ struct SpectralRenderOptions {
     var grainSeed: UInt32 = 0
     var halation = true
     var couplerDiffusion = true
+    /// FilmLook multipliers: grain (0 = none; scales particle size so RMS scales about linearly)
+    /// and halation strength.
+    var grainAmount: Float = 1
+    var halationAmount: Float = 1
+    /// Scanner unsharp mask; off when baking LUTs (it mixes neighbouring grid entries).
+    var unsharp = true
     /// Intermediate precision. Half floats halve memory; the checks also run with full floats.
     var format: MTLPixelFormat = .rgba16Float
 }
@@ -127,7 +139,7 @@ final class SpectralRenderer: @unchecked Sendable {
         self.device = device
         self.queue = queue
         for name in ["sfFilmRaw", "sfMix", "sfLog", "sfSum3", "sfCouplerAmount", "sfDevelop", "sfGrainLayers",
-                     "sfPrint", "sfScanTable", "sfUnsharpEncode", "sfBlurPass", "sfDownsample2", "sfUpsample"] {
+                     "sfPrint", "sfScanTable", "sfUnsharpEncode", "sfBlurPass", "sfDownsample2", "sfUpsample", "sfNegative"] {
             guard let function = library.makeFunction(name: name) else { throw DevelopError.gpu("missing \(name)") }
             pipelines[name] = try device.makeComputePipelineState(function: function)
         }
@@ -149,7 +161,7 @@ final class SpectralRenderer: @unchecked Sendable {
         var gain = options.exposureGain
         try gpu.dispatch("sfFilmRaw", w, h, textures: [scene, raw],
                          bytes: [bytes(&filmExpose), bytes(&gain)], buffers: [(stock.base.tables[0], 2)])
-        let exposed = options.halation ? try halation(raw, s, px, gpu) : raw
+        let exposed = options.halation ? try halation(raw, s, px, options.halationAmount, gpu) : raw
         let logE = try pool.take(w, h)
         try gpu.dispatch("sfLog", w, h, textures: [exposed, logE])
         pool.give(exposed)
@@ -169,7 +181,8 @@ final class SpectralRenderer: @unchecked Sendable {
         if keepTaps { taps.filmDensity = density }
 
         // 3. Grain.
-        let grained = options.grain && s.grain.active ? try grain(density, stock, px, options.grainSeed, gpu) : density
+        let grained = options.grain && s.grain.active && options.grainAmount > 0
+            ? try grain(density, stock, px, options.grainSeed, options.grainAmount, gpu) : density
         if grained !== density && !keepTaps { pool.give(density) }
         if keepTaps { taps.grainedDensity = grained }
 
@@ -191,6 +204,7 @@ final class SpectralRenderer: @unchecked Sendable {
         pool.give(print)
         let sharpenSigma = Float(stock.scan.unsharp_sigma_px)
         var amount = Float(stock.scan.unsharp_amount)
+        if !options.unsharp { amount = 0 }
         let blurred = sharpenSigma > 0 && amount > 0 ? try blur(linear, SIMD3(repeating: sharpenSigma), gpu) : linear
         let output = try pool.takeUnpooled(w, h)
         try gpu.dispatch("sfUnsharpEncode", w, h, textures: [linear, blurred, output],
@@ -200,11 +214,35 @@ final class SpectralRenderer: @unchecked Sendable {
         return (output, taps)
     }
 
+    /// The negative on a light box: film density (with grain) under the print's viewing light.
+    func negative(density: MTLTexture, stock: SpectralStockFull) throws -> MTLTexture {
+        let pool = TexturePool(device: device, format: density.pixelFormat)
+        let gpu = try Encoder(queue: queue, pipelines: pipelines, pool: pool)
+        let out = try pool.takeUnpooled(density.width, density.height)
+        var params = stock.base.params.scan
+        // Scan weights (viewing light × observer) with the film's unmeasured wavelengths removed.
+        let weights = negativeWeights(stock)
+        try gpu.dispatch("sfNegative", density.width, density.height, textures: [density, out], bytes: [bytes(&params)],
+                         buffers: [(stock.base.tables[3], 1), (stock.base.tables[4], 2), (weights, 3)])
+        try gpu.finish()
+        return out
+    }
+
+    private func negativeWeights(_ stock: SpectralStockFull) -> MTLBuffer {
+        let scan = stock.base.tables[9]
+        guard let mask = stock.ingredients?.mask,
+              let copy = device.makeBuffer(length: scan.length, options: .storageModeShared) else { return scan }
+        let src = scan.contents().bindMemory(to: Float.self, capacity: scan.length / 4)
+        let dst = copy.contents().bindMemory(to: Float.self, capacity: scan.length / 4)
+        for i in 0..<(scan.length / 4) { dst[i] = src[i] * Float(mask[min(i / 3, mask.count - 1)]) }
+        return copy
+    }
+
     // MARK: Effects
 
     /// spektrafilm apply_halation_um: energy-preserving scatter (Gaussian core + exponential
     /// tail), then additive multi-bounce halation, optionally renormalised.
-    private func halation(_ raw: MTLTexture, _ s: SpatialManifest, _ px: Float, _ gpu: Encoder) throws -> MTLTexture {
+    private func halation(_ raw: MTLTexture, _ s: SpatialManifest, _ px: Float, _ halationAmount: Float, _ gpu: Encoder) throws -> MTLTexture {
         let h = s.halation
         guard h.active else { return raw }
         var current = raw
@@ -223,7 +261,7 @@ final class SpectralRenderer: @unchecked Sendable {
             }
             current = mixed
         }
-        let strength = SIMD3<Float>(h.strength)
+        let strength = SIMD3<Float>(h.strength) * halationAmount
         if h.bounces >= 1, any(strength .> 0) {
             let decays = (1...h.bounces).map { pow(Float(h.bounce_decay), Float($0 - 1)) }
             let total = decays.reduce(0, +)
@@ -264,7 +302,8 @@ final class SpectralRenderer: @unchecked Sendable {
     }
 
     /// spektrafilm apply_grain_to_density_layers (micro-structure is inactive above ~0.6 µm pixels).
-    private func grain(_ density: MTLTexture, _ stock: SpectralStockFull, _ px: Float, _ seed: UInt32, _ gpu: Encoder) throws -> MTLTexture {
+    private func grain(_ density: MTLTexture, _ stock: SpectralStockFull, _ px: Float, _ seed: UInt32,
+                       _ amount: Float, _ gpu: Encoder) throws -> MTLTexture {
         let g = stock.spatial.grain
         let w = density.width, h = density.height
         let dml = g.density_max_layers.map { SIMD3<Float>($0) }            // [layer] per channel
@@ -273,7 +312,8 @@ final class SpectralRenderer: @unchecked Sendable {
         let dmin = SIMD3<Float>(g.density_min)
         let minLayers = fractions.map { $0 * dmin }
         let maxLayers = zip(dml, minLayers).map { $0 + $1 }
-        let particleArea = Float(g.particle_area_um2) * SIMD3<Float>(g.particle_scale)
+        // Grain RMS ∝ √(particle area), so area × amount² scales the grain about linearly.
+        let particleArea = Float(g.particle_area_um2) * amount * amount * SIMD3<Float>(g.particle_scale)
         let particles = (0..<3).map { l in px * px * fractions[l] / (particleArea * Float(g.particle_scale_layers[l])) }
         var params = GrainParamsGPU(
             densityMaxLayer: (maxLayers[0], maxLayers[1], maxLayers[2]),

@@ -1,0 +1,43 @@
+body { margin:0; font-family:var(--font-sans); background:var(--bg); color:var(--ink); -webkit-font-smoothing:antialiased; }
+.em-row { display:flex; flex-wrap:wrap; gap:var(--space-3); align-items:center; padding:var(--space-4); }
+.em-col { display:flex; flex-direction:column; gap:var(--space-3); padding:var(--space-4); max-width:360px; }
+/* Button */
+.em-btn { font:inherit; font-size:15px; font-weight:600; min-height:var(--tap-min); padding:0 var(--space-4); border-radius:var(--radius-pill); border:1px solid var(--line-strong); background:var(--surface-raised); color:var(--ink); cursor:pointer; display:inline-flex; align-items:center; gap:var(--space-2); }
+.em-btn-primary { background:var(--amber); border-color:var(--amber); color:var(--on-amber); }
+.em-btn-plain { background:none; border-color:transparent; color:var(--amber); padding:0 var(--space-2); }
+.em-btn:focus-visible, .em-chip:focus-visible, .em-tab:focus-visible, .em-shutter:focus-visible { outline:2px solid var(--amber); outline-offset:3px; }
+/* Shutter */
+.em-shutter { width:76px; height:76px; border-radius:50%; border:4px solid var(--amber); background:none; padding:4px; cursor:pointer; }
+.em-shutter span { display:block; width:100%; height:100%; border-radius:50%; background:var(--ink); }
+.em-shutter:active span { transform:scale(.92); }
+.em-shutter-busy span { background:var(--ink-muted); }
+/* Roll chip */
+.em-chip { font:inherit; font-size:13px; font-weight:600; min-height:var(--tap-min); padding:0 var(--space-3) 0 var(--space-2); border-radius:var(--radius-pill); border:1px solid var(--line-strong); background:var(--surface-raised); color:var(--ink); display:inline-flex; align-items:center; gap:var(--space-2); cursor:pointer; }
+.em-chip i { width:28px; height:28px; border-radius:50%; display:block; flex:none; }
+.em-chip-on { background:var(--amber-soft); border-color:var(--amber); color:var(--amber-ink); }
+.em-dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+/* Stock tile */
+.em-tile { width:164px; border-radius:var(--radius-md); background:var(--surface); border:1px solid var(--line); overflow:hidden; }
+.em-tile-on { border:2px solid var(--amber); }
+.em-tile .ph { height:110px; }
+.em-tile .tx { padding:var(--space-2) var(--space-3) var(--space-3); }
+.em-tile b { display:block; font-size:15px; line-height:20px; font-weight:600; }
+.em-tile small { display:block; font-size:13px; line-height:16px; color:var(--ink-muted); margin-top:2px; }
+.em-scales { display:flex; gap:var(--space-3); margin-top:var(--space-2); font-family:var(--font-mono); font-size:10.5px; font-weight:600; letter-spacing:.08em; color:var(--ink-muted); }
+.em-scales span { display:inline-flex; gap:2px; align-items:center; }
+.em-scales u { width:5px; height:5px; border-radius:50%; background:var(--line-strong); display:inline-block; text-decoration:none; }
+.em-scales u.f { background:var(--ink); }
+/* Ink slider */
+.em-slider { display:grid; grid-template-columns:1fr auto; row-gap:var(--space-2); }
+.em-slider label { font-size:13px; font-weight:600; }
+.em-slider output { font-family:var(--font-mono); font-size:15px; font-weight:500; font-variant-numeric:tabular-nums; color:var(--ink-muted); }
+.em-track { grid-column:1/-1; position:relative; height:var(--tap-min); }
+.em-track .rail { position:absolute; left:0; right:0; top:50%; height:2px; margin-top:-1px; background:var(--line-strong); border-radius:2px; }
+.em-track .tick { position:absolute; top:50%; width:2px; height:12px; margin:-6px 0 0 -1px; background:var(--ink-muted); }
+.em-track .fill { position:absolute; top:50%; height:4px; margin-top:-2px; background:var(--amber); border-radius:2px; }
+.em-track .knob { position:absolute; top:50%; width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:50%; background:var(--ink); border:2px solid var(--bg); }
+/* Tab bar */
+.em-tabs { display:inline-flex; gap:var(--space-1); padding:var(--space-1); border-radius:var(--radius-pill); background:var(--surface-raised); border:1px solid var(--line); }
+.em-tab { font:inherit; font-size:13px; font-weight:600; min-height:var(--tap-min); min-width:88px; padding:0 var(--space-4); border-radius:var(--radius-pill); border:0; background:none; color:var(--ink-muted); display:inline-flex; align-items:center; justify-content:center; gap:var(--space-2); cursor:pointer; }
+.em-tab-on { background:var(--surface); color:var(--ink); box-shadow:inset 0 -2px 0 var(--amber); }
+.em-edge { font-family:var(--font-mono); font-size:11px; line-height:14px; font-weight:600; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-muted); }

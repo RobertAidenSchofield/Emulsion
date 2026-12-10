@@ -86,7 +86,8 @@ final class LivePreviewRenderer: NSObject, MTKViewDelegate, AVCaptureVideoDataOu
     func snapshot() -> CameraFrameSnapshot? {
         guard let frame = latest.withLock({ $0 }) else { return nil }
         let turns = (Int((rotation.withLock { $0 } / 90).rounded()) % 4 + 4) % 4
-        return CameraFrameSnapshot(texture: frame.texture, backing: frame.backing, quarterTurns: turns)
+        return CameraFrameSnapshot(texture: frame.texture, backing: frame.backing, quarterTurns: turns, serial: frame.serial,
+                                   mirrorSensor: style.withLock { $0.mirrored || $0.mirrorSensor })
     }
 
     func stats() -> Stats { statsLock.withLock { $0 } }
@@ -146,16 +147,42 @@ final class LivePreviewRenderer: NSObject, MTKViewDelegate, AVCaptureVideoDataOu
         // The display link runs faster than the camera; only draw new frames.
         guard let frame = latest.withLock({ $0 }), frame.serial != lastDrawnSerial else { return }
         lastDrawnSerial = frame.serial
+        guard let commands = encode(frame, into: view, style: style.withLock { $0 }) else { return }
+        commands.addCompletedHandler { [weak self] buffer in
+            let ms = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
+            self?.statsLock.withLock { $0.gpuMs = ms }
+        }
+        commands.commit()
 
+        drawCount += 1
+        let now = CACurrentMediaTime()
+        if now - drawWindowStart >= 1 {
+            let fps = Double(drawCount) / (now - drawWindowStart)
+            statsLock.withLock { $0.drawFPS = fps }
+            drawCount = 0
+            drawWindowStart = now
+        }
+    }
+
+    /// Draws the latest frame into a second view (the outer display for the subject), with its
+    /// own style; skips if that view already shows this frame.
+    @MainActor func drawSecondary(in view: MTKView, style: ViewfinderStyle, lastSerial: inout Int) {
+        guard let frame = latest.withLock({ $0 }), frame.serial != lastSerial else { return }
+        lastSerial = frame.serial
+        encode(frame, into: view, style: style)?.commit()
+    }
+
+    @MainActor private func encode(_ frame: Frame, into view: MTKView, style: ViewfinderStyle) -> MTLCommandBuffer? {
         guard let pass = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
               let commands = queue.makeCommandBuffer(),
-              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return }
+              let encoder = commands.makeRenderCommandEncoder(descriptor: pass) else { return nil }
 
         var uniforms = Self.uniforms(
             frame: CGSize(width: frame.texture.width, height: frame.texture.height),
             drawable: view.drawableSize,
-            rotationDegrees: rotation.withLock { $0 }
+            rotationDegrees: rotation.withLock { $0 },
+            style: style
         )
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<ViewfinderUniforms>.stride, index: 0)
@@ -171,38 +198,57 @@ final class LivePreviewRenderer: NSObject, MTKViewDelegate, AVCaptureVideoDataOu
         encoder.setFragmentBytes(&filmUniforms, length: MemoryLayout<FilmUniforms>.stride, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         encoder.endEncoding()
-
-        commands.addCompletedHandler { [weak self, frame] buffer in
-            _ = frame  // keep the camera buffer alive until the GPU finishes
-            let ms = (buffer.gpuEndTime - buffer.gpuStartTime) * 1000
-            self?.statsLock.withLock { $0.gpuMs = ms }
-        }
+        commands.addCompletedHandler { [frame] _ in _ = frame }  // keep the camera buffer alive until the GPU finishes
         commands.present(drawable)
-        commands.commit()
-
-        drawCount += 1
-        let now = CACurrentMediaTime()
-        if now - drawWindowStart >= 1 {
-            let fps = Double(drawCount) / (now - drawWindowStart)
-            statsLock.withLock { $0.drawFPS = fps }
-            drawCount = 0
-            drawWindowStart = now
-        }
+        return commands
     }
 
-    /// Aspect-fit the (rotated) camera frame inside the drawable.
-    private static func uniforms(frame: CGSize, drawable: CGSize, rotationDegrees: CGFloat) -> ViewfinderUniforms {
+    /// Where a touch on the main viewfinder lands on the sensor, in AVFoundation's point-of-interest
+    /// space ((0,0) top-left of the unrotated, unmirrored sensor frame). The exact inverse of
+    /// `viewfinderVertex`. nil before the first frame or for a touch outside the picture (aspect-fit bars).
+    func sensorPoint(forViewPoint point: CGPoint, viewSize: CGSize) -> CGPoint? {
+        guard let frame = latest.withLock({ $0 }), viewSize.width > 0, viewSize.height > 0 else { return nil }
+        let style = style.withLock { $0 }
+        let u = Self.uniforms(frame: CGSize(width: frame.texture.width, height: frame.texture.height),
+                              drawable: viewSize, rotationDegrees: rotation.withLock { $0 }, style: style)
+        // View point → clip space → the quad's own corners (undo the aspect scale).
+        let px = (2 * point.x / viewSize.width - 1) / CGFloat(u.scale.x)
+        let py = (1 - 2 * point.y / viewSize.height) / CGFloat(u.scale.y)
+        guard abs(px) <= 1, abs(py) <= 1 else { return nil }
+        var d = CGPoint(x: px * 0.5 + 0.5, y: 0.5 - py * 0.5)
+        if u.mirror & 1 != 0 { d.x = 1 - d.x }
+        var uv: CGPoint
+        switch u.quarterTurns {
+        case 1: uv = CGPoint(x: d.y, y: 1 - d.x)
+        case 2: uv = CGPoint(x: 1 - d.x, y: 1 - d.y)
+        case 3: uv = CGPoint(x: 1 - d.y, y: d.x)
+        default: uv = d
+        }
+        if u.mirror & 2 != 0 { uv.x = 1 - uv.x }
+        return uv
+    }
+
+    /// How the main viewfinder shows the frame: square fill for the waist-level finder,
+    /// mirrored when the rear camera faces the user (selfie with the phone flipped).
+    func setStyle(_ new: ViewfinderStyle) { style.withLock { $0 = new } }
+    private let style = OSAllocatedUnfairLock(initialState: ViewfinderStyle())
+
+    /// Aspect-fit (or, with `style.fill`, aspect-fill) the rotated camera frame in the drawable.
+    private static func uniforms(frame: CGSize, drawable: CGSize, rotationDegrees: CGFloat, style: ViewfinderStyle) -> ViewfinderUniforms {
         let quarterTurns = Int32((Int((rotationDegrees / 90).rounded()) % 4 + 4) % 4)
         let rotated = quarterTurns % 2 == 1 ? CGSize(width: frame.height, height: frame.width) : frame
         guard rotated.width > 0, rotated.height > 0, drawable.width > 0, drawable.height > 0 else {
-            return ViewfinderUniforms(scale: SIMD2(1, 1), quarterTurns: quarterTurns)
+            return ViewfinderUniforms(scale: SIMD2(1, 1), quarterTurns: quarterTurns, mirror: style.mirrorBits)
         }
         let contentAspect = rotated.width / rotated.height
         let viewAspect = drawable.width / drawable.height
         let scale = contentAspect > viewAspect
             ? SIMD2<Float>(1, Float(viewAspect / contentAspect))
             : SIMD2<Float>(Float(contentAspect / viewAspect), 1)
-        return ViewfinderUniforms(scale: scale, quarterTurns: quarterTurns)
+        let fill = contentAspect > viewAspect
+            ? SIMD2<Float>(Float(contentAspect / viewAspect), 1)
+            : SIMD2<Float>(1, Float(viewAspect / contentAspect))
+        return ViewfinderUniforms(scale: style.fill ? fill : scale, quarterTurns: quarterTurns, mirror: style.mirrorBits)
     }
 }
 
@@ -217,4 +263,29 @@ struct FilmUniforms {
 struct ViewfinderUniforms {
     var scale: SIMD2<Float>
     var quarterTurns: Int32
+    var mirror: Int32
+}
+
+struct ViewfinderStyle: Sendable, Equatable {
+    var fill = false
+    /// Mirror on screen: the rear camera facing the user, or the subject's view.
+    var mirrored = false
+    /// Mirror the sensor frame before rotating: front cameras (selfie mirror).
+    var mirrorSensor = false
+    var mirrorBits: Int32 { (mirrored ? 1 : 0) | (mirrorSensor ? 2 : 0) }
+}
+
+/// Delegate for a second MTKView showing the same live film viewfinder (outer display).
+final class SecondaryViewfinder: NSObject, MTKViewDelegate {
+    let renderer: LivePreviewRenderer
+    var style: ViewfinderStyle
+    private var lastSerial = -1
+
+    init(renderer: LivePreviewRenderer, style: ViewfinderStyle) {
+        self.renderer = renderer
+        self.style = style
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    func draw(in view: MTKView) { renderer.drawSecondary(in: view, style: style, lastSerial: &lastSerial) }
 }

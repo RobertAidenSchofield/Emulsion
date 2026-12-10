@@ -166,6 +166,47 @@
       ],
       "output_space": "Display P3",
       "encoding": "sRGB transfer (Display P3)"
+    },
+    "enlarger": {
+      "lamp": {
+        "file": "enlarger_lamp.f32",
+        "shape": [
+          81
+        ]
+      },
+      "filters": {
+        "file": "enlarger_filters.f32",
+        "shape": [
+          81,
+          3
+        ]
+      },
+      "neutral_cc": [
+        0.0,
+        67.05962987951338,
+        75.58490842343356
+      ],
+      "paper_sensitivity": {
+        "file": "paper_sensitivity.f32",
+        "shape": [
+          81,
+          3
+        ]
+      },
+      "midgray_density": {
+        "file": "midgray_density.f32",
+        "shape": [
+          81
+        ]
+      },
+      "wavelength_mask": {
+        "file": "film_wavelength_mask.f32",
+        "shape": [
+          81
+        ]
+      },
+      "normalize": true,
+      "print_exposure": 1.0
     }
   },
   "spatial": {
@@ -520,6 +561,7 @@
     }
   },
   "checks": {
+    "enlarger_rebuild_rel": 8.0196716147504e-08,
     "film_expose": {
       "numpy_max_abs": 1.697766647268395e-06,
       "numpy_mean_abs": 2.700253755817537e-08

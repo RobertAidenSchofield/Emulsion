@@ -7,16 +7,20 @@ struct ShelfTileParams {
     float2 cropSize;
     int quarterTurns;    // clockwise rotation of the camera frame (as in the viewfinder)
     int lutSize;
+    int mirrorSensor;    // front cameras: flip the sensor frame before rotating (as the viewfinder)
 };
 
 // Same mapping as viewfinderVertex: display uv (upright) → camera-frame uv.
-static float2 frameUV(float2 d, int quarterTurns) {
+static float2 frameUV(float2 d, int quarterTurns, int mirrorSensor) {
+    if (mirrorSensor != 0) { d.x = 1 - d.x; }
+    float2 uv;
     switch (quarterTurns) {
-        case 1:  return float2(d.y, 1 - d.x);
-        case 2:  return float2(1 - d.x, 1 - d.y);
-        case 3:  return float2(1 - d.y, d.x);
-        default: return d;
+        case 1:  uv = float2(d.y, 1 - d.x); break;
+        case 2:  uv = float2(1 - d.x, 1 - d.y); break;
+        case 3:  uv = float2(1 - d.y, d.x); break;
+        default: uv = d; break;
     }
+    return uv;
 }
 
 // One shelf tile: a square crop of the current viewfinder frame, box-downsampled
@@ -34,7 +38,7 @@ kernel void shelfTile(texture2d<float> frame [[texture(0)]],
     for (int j = 0; j < 4; j++) {
         for (int i = 0; i < 4; i++) {
             float2 d = (float2(gid) + (float2(i, j) + 0.5) / 4) / size;
-            sum += saturate(frame.sample(s, frameUV(p.cropOrigin + d * p.cropSize, p.quarterTurns)).rgb);
+            sum += saturate(frame.sample(s, frameUV(p.cropOrigin + d * p.cropSize, p.quarterTurns, p.mirrorSensor)).rgb);
         }
     }
     float n = float(p.lutSize);

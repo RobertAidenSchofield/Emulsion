@@ -1,0 +1,178 @@
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The Library: photos imported from Photos or Files, each developed through a film and edited
+/// in Develop like a shot. On iPhone Duo's inner display open like a book it is a light table:
+/// the photos on the left page, the one being edited on the right.
+struct LibraryView: View {
+    let model: CameraModel
+
+    @State private var shots: [Shot] = []
+    @State private var path: [Shot] = []
+    @State private var loupe: Shot?
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var showingFiles = false
+    /// The Photos picker, presented from the screen: a PhotosPicker inside the Import menu goes
+    /// away with the menu before it can present, so the menu only sets this.
+    @State private var showingPhotos = false
+    @State private var importing = 0
+    @State private var failure: String?
+
+    var body: some View {
+        GeometryReader { geo in
+            if let d = geo.reservedRegions(kind: .division).first?.frame, d.height > d.width {
+                HStack(spacing: 0) {
+                    NavigationStack { grid(onOpen: { loupe = $0 }) }.frame(width: d.minX)
+                    Em.line.frame(width: max(d.width, 1))
+                    NavigationStack {
+                        if let loupe { DevelopView(shot: loupe, model: model).id(loupe.id) }
+                        else { ContentUnavailableView("Pick a photo", systemImage: "photo",
+                                                     description: Text("It opens here to edit.")) }
+                    }
+                    .environment(\.colorScheme, .dark)
+                }
+            } else {
+                NavigationStack(path: $path) {
+                    grid(onOpen: { path.append($0) })
+                        .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model) }
+                }
+            }
+        }
+        .task(id: model.rollVersion) {
+            shots = LibraryStore.shots()
+            // `-EmulsionOpenNewest YES` (launch argument) opens the newest photo in Develop.
+            if UserDefaults.standard.bool(forKey: "EmulsionOpenNewest"), path.isEmpty, let first = shots.first {
+                path.append(first)
+            }
+        }
+        .onChange(of: picked) { _, items in
+            guard !items.isEmpty else { return }
+            picked = []
+            Task { await importItems(items) }
+        }
+        .photosPicker(isPresented: $showingPhotos, selection: $picked, matching: .images, preferredItemEncoding: .current)
+        .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): importFiles(urls)
+            case .failure(let error): failure = error.localizedDescription
+            }
+        }
+    }
+
+    private func grid(onOpen: @escaping (Shot) -> Void) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Em.space4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Library").font(Em.display)
+                    Spacer()
+                    importMenu
+                }
+                .padding(.top, Em.space2)
+                Text(shots.isEmpty ? "Photos you import are developed through a film, then yours to edit."
+                                   : "\(shots.count) photo\(shots.count == 1 ? "" : "s") · tap one to edit")
+                    .emEdge()
+                if importing > 0 {
+                    HStack(spacing: Em.space2) {
+                        ProgressView().tint(Em.ink)
+                        Text("Importing \(importing)…").font(Em.callout).foregroundStyle(Em.inkMuted)
+                    }
+                }
+                if let failure { Text(failure).font(Em.callout).foregroundStyle(Em.danger) }
+
+                if shots.isEmpty && importing == 0 {
+                    VStack(spacing: Em.space4) {
+                        Image(systemName: "photo.on.rectangle.angled").font(.system(size: 44)).foregroundStyle(Em.inkMuted)
+                        PhotosPicker(selection: $picked, matching: .images, preferredItemEncoding: .current) {
+                            Text("Import from Photos")
+                        }
+                        .buttonStyle(EmButtonStyle(kind: .primary))
+                        Button("Import from Files") { showingFiles = true }
+                            .buttonStyle(EmButtonStyle(kind: .plain))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, Em.space8)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: Em.space3)], spacing: Em.space3) {
+                        ForEach(shots) { shot in
+                            Button { onOpen(shot) } label: {
+                                ShotThumbnail(shot: shot, version: model.rollVersion)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                    try? LibraryStore.delete(shot)
+                                    shots = LibraryStore.shots()
+                                }
+                            }
+                            .accessibilityLabel("Photo\(shot.isDeveloped ? "" : ", developing")")
+                            .accessibilityHint("Edit")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, Em.space4)
+            .padding(.bottom, Em.space8)
+        }
+        .background(Em.bg)
+        .foregroundStyle(Em.ink)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var importMenu: some View {
+        Menu {
+            Button("From Photos", systemImage: "photo.on.rectangle") { showingPhotos = true }
+            Button("From Files", systemImage: "folder") { showingFiles = true }
+        } label: {
+            Label("Import", systemImage: "plus")
+                .font(Em.headline)
+                .foregroundStyle(Em.onAmber)
+                .padding(.horizontal, Em.space4)
+                .frame(minHeight: 36)
+                .background(Em.amber, in: .capsule)
+        }
+        .accessibilityLabel("Import photos")
+    }
+
+    // MARK: Importing
+
+    private func importItems(_ items: [PhotosPickerItem]) async {
+        failure = nil
+        importing += items.count
+        var failed = 0
+        for item in items {
+            defer { importing -= 1 }
+            do {
+                guard let photo = try await item.loadTransferable(type: ImportedPhoto.self) else { failed += 1; continue }
+                model.registerImport(photo.url)
+            } catch {
+                failed += 1
+            }
+        }
+        if failed > 0 { failure = "\(failed) photo\(failed == 1 ? "" : "s") couldn't be imported." }
+        shots = LibraryStore.shots()
+    }
+
+    private func importFiles(_ urls: [URL]) {
+        failure = nil
+        var failed = 0
+        for url in urls {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if let copy = try? LibraryStore.adopt(url) { model.registerImport(copy) } else { failed += 1 }
+        }
+        if failed > 0 { failure = "\(failed) file\(failed == 1 ? "" : "s") couldn't be imported." }
+        shots = LibraryStore.shots()
+    }
+}
+
+/// A photo from the picker, copied into the Library. RAW first, so a RAW + JPEG photo
+/// comes in as its RAW.
+struct ImportedPhoto: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .rawImage) { ImportedPhoto(url: try LibraryStore.adopt($0.file)) }
+        FileRepresentation(importedContentType: .image) { ImportedPhoto(url: try LibraryStore.adopt($0.file)) }
+    }
+}

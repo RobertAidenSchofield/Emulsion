@@ -5,6 +5,8 @@ using namespace metal;
 struct ViewfinderUniforms {
     float2 scale;       // aspect-fit scale in normalized device coordinates
     int quarterTurns;   // clockwise rotation of the camera frame: 0–3 × 90°
+    int mirror;         // bit 0: flip left–right on screen (rear camera facing the user, the subject's view)
+                        // bit 1: flip the sensor frame before rotating (front cameras, as AVFoundation does)
 };
 
 // Must match FilmUniforms in LivePreviewRenderer.swift.
@@ -27,6 +29,7 @@ vertex VertexOut viewfinderVertex(uint vid [[vertex_id]],
 
     // Display uv: (0,0) top-left, v grows downward.
     float2 d = float2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if (u.mirror & 1) { d.x = 1 - d.x; }
 
     // Rotating the frame clockwise by 90° means display (u, v) reads frame (v, 1 - u).
     float2 uv;
@@ -36,6 +39,10 @@ vertex VertexOut viewfinderVertex(uint vid [[vertex_id]],
         case 3:  uv = float2(1 - d.y, d.x); break;
         default: uv = d; break;
     }
+    // AVFoundation mirrors front cameras in the sensor's own (landscape) frame, then rotates;
+    // the rotation coordinator's angles assume that order. At 90°/270° mirroring on screen
+    // instead turns the picture upside down (the inner display's front camera).
+    if (u.mirror & 2) { uv.x = 1 - uv.x; }
 
     VertexOut out;
     out.position = float4(p * u.scale, 0, 1);

@@ -145,13 +145,17 @@ struct LUTLibrary: @unchecked Sendable {
 
     /// Loads the viewfinder LUTs of `stocks` not already loaded, off the main thread,
     /// so switching between rolls in the bag is instant.
-    func adding(_ stocks: [Stock], device: MTLDevice) async -> LUTLibrary {
+    /// `bake` returns an on-device LUT (spectral stocks, matching the capture render); stocks it
+    /// returns nil for load their bundled LUT.
+    func adding(_ stocks: [Stock], device: MTLDevice,
+                bake: @escaping @Sendable (Stock) async -> SendableTexture? = { _ in nil }) async -> LUTLibrary {
         let device = UncheckedDevice(device)
         let missing = stocks.filter { textures[$0.id] == nil }
         guard !missing.isEmpty else { return self }
         let loaded = await Task.detached(priority: .userInitiated) {
             var library = LUTLibrary()
             for stock in missing {
+                if let baked = await bake(stock) { library.textures[stock.id] = baked.texture; continue }
                 do { library.textures[stock.id] = try CubeLUT.loadTexture(url: stock.viewfinderLUTURL, device: device.value) }
                 catch { library.failures[stock.id] = error.localizedDescription }
             }
@@ -161,6 +165,13 @@ struct LUTLibrary: @unchecked Sendable {
         merged.textures.merge(loaded.textures) { _, new in new }
         merged.failures.merge(loaded.failures) { _, new in new }
         return merged
+    }
+
+    /// Drops one stock's texture (its look changed; it will be baked again).
+    func removing(_ id: String) -> LUTLibrary {
+        var copy = self
+        copy.textures[id] = nil
+        return copy
     }
 
     /// Keeps only these stocks' textures (frees LUTs of rolls taken out of the bag).

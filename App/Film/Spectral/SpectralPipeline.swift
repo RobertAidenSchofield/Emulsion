@@ -43,6 +43,7 @@ struct SpectralManifest: Decodable {
         let print_expose: PrintExpose
         let print_develop: PrintDevelop
         let scan: Scan
+        let enlarger: EnlargerManifest?
     }
 
     let film: String
@@ -103,9 +104,15 @@ enum SpectralStage: UInt32, CaseIterable, Comparable, Sendable {
 /// One stock's tables on the GPU.
 struct SpectralStock: @unchecked Sendable {
     let manifest: SpectralManifest
-    let params: StageParamsGPU
+    var params: StageParamsGPU
     /// In buffer-index order 3…12 of `spectralStages`.
-    let tables: [MTLBuffer]
+    var tables: [MTLBuffer]
+
+    init(manifest: SpectralManifest, params: StageParamsGPU, tables: [MTLBuffer]) {
+        self.manifest = manifest
+        self.params = params
+        self.tables = tables
+    }
 
     init(directory: URL, device: MTLDevice) throws {
         let manifest = try JSONDecoder().decode(

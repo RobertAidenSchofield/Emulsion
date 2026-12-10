@@ -1,0 +1,55 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Emulsion</title>
+<style>
+  html, body { margin:0; height:100%; }
+  body { background:var(--bg); color:var(--ink); font-family:var(--font-sans); overflow:hidden; }
+  .cover { position:relative; height:288px; overflow:hidden; }
+  .art { position:absolute; top:0; left:480px; width:480px; height:288px; overflow:hidden; }
+  .art svg { display:block; width:480px; height:288px; }
+  .amber { fill:var(--amber); }
+  .deep { fill:var(--ink); }
+  .cy { fill:var(--layer-cyan); }
+  .mg { fill:var(--layer-magenta); }
+  .ye { fill:var(--layer-yellow); }
+  .blk { rx:var(--radius-md); }
+  .pill { rx:8px; }
+  .words { position:absolute; left:var(--space-8); bottom:var(--space-8); max-width:440px; }
+  .name { margin:0; font-size:88px; line-height:.92; font-weight:700; letter-spacing:-.03em; color:var(--ink); }
+  .tag { margin:var(--space-3) 0 0 4px; font-size:14px; line-height:20px; color:var(--ink-muted); }
+</style>
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 480 288" width="480" height="288">
+<!--
+  blocks      amber 144×240 slab bled off the top (the one accent, largest) · ink 304×216 bled off the right edge (the ground of the camera UI inverted) · layer-cyan, layer-magenta, layer-yellow as pills only
+  arrangement one tall amber slab with a wide ink block beside it, bottoms on one line space-6 above the edge, space-4 gutter
+  pattern     a literal motif from the README ("three dye layers of colour film"): three strata of space-4-tall pills, cyan over magenta over yellow, at a space-8 pitch across the ink block, one stray yellow pill cut into the amber
+  scales      sides in space-2 multiples; gutter space-4; pitch space-8; block corners radius-md, pill rx half of space-4
+-->
+<rect class="amber blk" x="0" y="-16" width="144" height="240" rx="14"/>
+<rect class="deep blk" x="160" y="48" width="336" height="216" rx="14"/>
+<rect class="cy pill" x="184" y="88" width="120" height="16" rx="8"/>
+<rect class="cy pill" x="320" y="88" width="72" height="16" rx="8"/>
+<rect class="cy pill" x="408" y="88" width="88" height="16" rx="8"/>
+<rect class="mg pill" x="184" y="120" width="56" height="16" rx="8"/>
+<rect class="mg pill" x="256" y="120" width="152" height="16" rx="8"/>
+<rect class="mg pill" x="424" y="120" width="72" height="16" rx="8"/>
+<rect class="ye pill" x="184" y="152" width="96" height="16" rx="8"/>
+<rect class="ye pill" x="296" y="152" width="48" height="16" rx="8"/>
+<rect class="ye pill" x="360" y="152" width="136" height="16" rx="8"/>
+<rect class="deep pill" x="16" y="192" width="64" height="16" rx="8"/>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">Emulsion</h1>
+<p class="tag">Real film, live in the viewfinder.</p>
+</div>
+</div>
+</body>
+</html>

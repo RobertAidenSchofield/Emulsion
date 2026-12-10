@@ -20,13 +20,26 @@ final class ShelfPreviews {
         frameSource = { [renderer] in renderer?.snapshot() }
     }
 
+    /// Tiles from another source, e.g. the photo being developed.
+    init(device: MTLDevice, frameSource: @escaping @Sendable () async -> CameraFrameSnapshot?) {
+        tiles = try? ShelfTileRenderer(device: device)
+        asyncFrameSource = frameSource
+        self.frameSource = { nil }
+    }
+    private var asyncFrameSource: (@Sendable () async -> CameraFrameSnapshot?)?
+
     /// Runs until the calling task is cancelled (the shelf closing, the strip pausing).
     func run(_ stocks: [Stock], every interval: Duration = .milliseconds(500)) async {
         guard let tiles else { return }
+        var lastTexture: MTLTexture?
         while !Task.isCancelled {
-            if let frame = frameSource() {
+            let frame: CameraFrameSnapshot?
+            if let asyncFrameSource { frame = await asyncFrameSource() } else { frame = frameSource() }
+            // A still photo (Develop) renders again only when it changes or films are still loading.
+            if let frame, frame.texture !== lastTexture || !stocks.allSatisfy({ images[$0.id] != nil }) {
                 let rendered = await tiles.render(stocks, from: frame)
                 images.merge(rendered.images) { _, new in new }
+                lastTexture = frame.texture
             }
             try? await Task.sleep(for: interval)
         }
@@ -38,6 +51,10 @@ struct CameraFrameSnapshot: @unchecked Sendable {
     let texture: MTLTexture
     let backing: AnyObject      // keeps the camera's buffer alive while the GPU reads it
     let quarterTurns: Int
+    /// Increases with each camera frame (0 for stills), so live tiles redraw only new frames.
+    var serial = 0
+    /// Front cameras: mirror the sensor frame before rotating, as the viewfinder does.
+    var mirrorSensor = false
 }
 
 /// Must match ShelfTileParams in ShelfTiles.metal.
@@ -46,6 +63,7 @@ struct ShelfTileParams {
     var cropSize: SIMD2<Float>
     var quarterTurns: Int32
     var lutSize: Int32
+    var mirrorSensor: Int32 = 0
 }
 
 struct TileImages: @unchecked Sendable { var images: [String: CGImage] = [:] }
@@ -89,7 +107,8 @@ actor ShelfTileRenderer {
         var params = ShelfTileParams(
             cropOrigin: SIMD2((uprightW - side) / 2 / uprightW, (uprightH - side) / 2 / uprightH),
             cropSize: SIMD2(side / uprightW, side / uprightH),
-            quarterTurns: Int32(frame.quarterTurns), lutSize: 0)
+            quarterTurns: Int32(frame.quarterTurns), lutSize: 0,
+            mirrorSensor: frame.mirrorSensor ? 1 : 0)
 
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(frame.texture, index: 0)

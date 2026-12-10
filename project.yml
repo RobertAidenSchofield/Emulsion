@@ -1,7 +1,7 @@
 # Generate the Xcode project with: xcodegen generate
-name: Filmy
+name: Emulsion
 options:
-  bundleIdPrefix: dev.filmy
+  bundleIdPrefix: dev.emulsion
   deploymentTarget:
     iOS: "27.1"
   createIntermediateGroups: true
@@ -10,10 +10,15 @@ settings:
     SWIFT_VERSION: "6.0"
     DEVELOPMENT_TEAM: HP29QFDGT9
     CODE_SIGN_STYLE: Automatic
+    # The app and its Photos extension must carry the same build number.
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.0"
 targets:
-  Filmy:
+  Emulsion:
     type: application
     platform: iOS
+    dependencies:
+      - target: EmulsionEditing   # embedded Photo Editing extension
     sources:
       - path: App
         excludes:
@@ -29,14 +34,51 @@ targets:
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.filmy.Filmy
+        PRODUCT_BUNDLE_IDENTIFIER: dev.emulsion.Emulsion
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Filmy
-        INFOPLIST_KEY_NSCameraUsageDescription: Filmy uses the camera to take photos.
-        # Shows Documents/Roll in the Files app (On My iPhone › Filmy).
+        INFOPLIST_KEY_CFBundleDisplayName: Emulsion
+        INFOPLIST_KEY_NSCameraUsageDescription: Emulsion uses the camera to take photos.
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Emulsion saves your developed photos to your library.
+        # Shows Documents/Roll in the Files app (On My iPhone › Emulsion).
         INFOPLIST_KEY_UIFileSharingEnabled: YES
         INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIStatusBarHidden: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        # Standard HTTPS/OS crypto only: skips the export-compliance question on each TestFlight build.
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+
+  # Photos › Edit › Emulsion. Reads the film data from the containing app's bundle (FilmResources).
+  EmulsionEditing:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extension
+      - path: App/Film
+      - path: App/Shared
+      - path: App/Design
+      - path: App/Camera/ShelfPreviews.swift
+      - path: App/Camera/ShelfView.swift
+      - path: App/Camera/LiveTiles.swift
+      - path: App/Intelligence/FilmIntelligence.swift
+      - path: App/Preview/LivePreviewRenderer.swift
+      - path: App/Preview/ShelfTiles.metal
+      - path: App/Preview/Viewfinder.metal
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Emulsion
+        # Must match the app's, or App Store Connect rejects the upload.
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.photo-editing
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PhotoEditingViewController
+          NSExtensionAttributes:
+            PHSupportedMediaTypes: [Image]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.emulsion.Emulsion.Editing
+        TARGETED_DEVICE_FAMILY: "1"

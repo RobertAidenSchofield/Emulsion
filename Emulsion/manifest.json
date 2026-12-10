@@ -1,0 +1,205 @@
+{
+  "manifestVersion": 3,
+  "name": "Emulsion",
+  "namespace": "Emulsion",
+  "files": [
+    "assets/Icons/README.md",
+    "assets/Logos/README.md",
+    "components/Button/README.md",
+    "components/InkSlider/README.md",
+    "components/RollChip/README.md",
+    "components/Shutter/README.md",
+    "components/StockTile/README.md",
+    "components/TabBar/README.md",
+    "components/bundle.css",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "Button",
+      "group": "Actions",
+      "summary": "Pill buttons for actions outside the camera; at most one primary (amber) per screen, for the thing the screen is for."
+    },
+    {
+      "name": "InkSlider",
+      "group": "Develop",
+      "summary": "The adjustment slider, after Negs' ink slider: a thin rail, a tick at the default, and an amber fill from the default to the knob only once the value has chang…"
+    },
+    {
+      "name": "RollChip",
+      "group": "Camera",
+      "summary": "One roll in the five-roll bag, shown in a horizontal strip above the shutter."
+    },
+    {
+      "name": "Shutter",
+      "group": "Camera",
+      "summary": "The shutter: a 76 px circle, an amber ring around an ink disc, centred in the bottom bar where the right or left thumb reaches it."
+    },
+    {
+      "name": "StockTile",
+      "group": "Shelf",
+      "summary": "A stock on the Shelf: a preview of the user's own scene with that stock, its name, one sentence, and three dot scales for warmth (W), contrast (C) and grain (G…"
+    },
+    {
+      "name": "TabBar",
+      "group": "Navigation",
+      "summary": "The app's only navigation: a floating pill with three tabs, Camera, Shelf and Roll, at the bottom of every top-level screen."
+    }
+  ],
+  "assetGroups": [
+    {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "emulsion-mark.svg",
+        "emulsion-mark-ink.svg",
+        "emulsion-mark-white.svg",
+        "emulsion-lockup-dark.svg",
+        "emulsion-lockup-light.svg",
+        "app-icon.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logos/emulsion-mark.svg",
+          "id": "bde0b66e69c609ba2399fb35cad0d104"
+        },
+        {
+          "path": "assets/Logos/emulsion-mark-ink.svg",
+          "id": "7112493b12b52fb0c494715d22865435"
+        },
+        {
+          "path": "assets/Logos/emulsion-mark-white.svg",
+          "id": "86f677f861d428e8f0b3e4dd2d4db0e7"
+        },
+        {
+          "path": "assets/Logos/emulsion-lockup-dark.svg",
+          "id": "b2d3c1a7c928728796a41ee115ce8eac"
+        },
+        {
+          "path": "assets/Logos/emulsion-lockup-light.svg",
+          "id": "3b9041686d777dfa3cd13811c16b4ce7"
+        },
+        {
+          "path": "assets/Logos/app-icon.svg",
+          "id": "d40d2e0a49499c087a2f93f05733ded0"
+        }
+      ]
+    },
+    {
+      "name": "Icons",
+      "tile": "s",
+      "order": [
+        "camera.svg",
+        "shelf.svg",
+        "roll.svg",
+        "develop.svg",
+        "flip.svg",
+        "bag.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Icons/camera.svg",
+          "id": "b2fe772ed0b203a7976af85e00c612b8"
+        },
+        {
+          "path": "assets/Icons/shelf.svg",
+          "id": "eb49ebc8798b9fc46fa05f78c31745da"
+        },
+        {
+          "path": "assets/Icons/roll.svg",
+          "id": "2ebc6ac5fe08cd6c1f7ac8b4d1a197d5"
+        },
+        {
+          "path": "assets/Icons/develop.svg",
+          "id": "8fc20936c24d98705a00caff6518b944"
+        },
+        {
+          "path": "assets/Icons/flip.svg",
+          "id": "91968f22c8f5ca8e00b359bab233ed59"
+        },
+        {
+          "path": "assets/Icons/bag.svg",
+          "id": "7de08157735d860e52866641de53b665"
+        }
+      ]
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/Icons/bag.svg": {
+        "store": "blob",
+        "id": "7de08157735d860e52866641de53b665",
+        "bytes": 236,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/camera.svg": {
+        "store": "blob",
+        "id": "b2fe772ed0b203a7976af85e00c612b8",
+        "bytes": 248,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/develop.svg": {
+        "store": "blob",
+        "id": "8fc20936c24d98705a00caff6518b944",
+        "bytes": 286,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/flip.svg": {
+        "store": "blob",
+        "id": "91968f22c8f5ca8e00b359bab233ed59",
+        "bytes": 267,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/roll.svg": {
+        "store": "blob",
+        "id": "2ebc6ac5fe08cd6c1f7ac8b4d1a197d5",
+        "bytes": 386,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/shelf.svg": {
+        "store": "blob",
+        "id": "eb49ebc8798b9fc46fa05f78c31745da",
+        "bytes": 253,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/app-icon.svg": {
+        "store": "blob",
+        "id": "d40d2e0a49499c087a2f93f05733ded0",
+        "bytes": 539,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/emulsion-lockup-dark.svg": {
+        "store": "blob",
+        "id": "b2d3c1a7c928728796a41ee115ce8eac",
+        "bytes": 544,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/emulsion-lockup-light.svg": {
+        "store": "blob",
+        "id": "3b9041686d777dfa3cd13811c16b4ce7",
+        "bytes": 544,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/emulsion-mark-ink.svg": {
+        "store": "blob",
+        "id": "7112493b12b52fb0c494715d22865435",
+        "bytes": 364,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/emulsion-mark-white.svg": {
+        "store": "blob",
+        "id": "86f677f861d428e8f0b3e4dd2d4db0e7",
+        "bytes": 364,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/emulsion-mark.svg": {
+        "store": "blob",
+        "id": "bde0b66e69c609ba2399fb35cad0d104",
+        "bytes": 364,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 4395
+  }
+}

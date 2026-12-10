@@ -491,3 +491,17 @@ kernel void sfUpsample(texture2d<float, access::sample> src [[texture(0)]],
     float2 uv = (float2(gid) + 0.5f) / float2(dst.get_width(), dst.get_height());
     dst.write(float4(src.sample(s, uv).rgb, 1), gid);
 }
+
+// The developed negative itself, as seen on a light box under the viewing light (Develop's
+// negative / print book on iPhone Duo): film density → transmittance → XYZ → Display P3.
+kernel void sfNegative(texture2d<float, access::read> film [[texture(0)]],
+                       texture2d<float, access::write> out [[texture(1)]],
+                       constant SpectralParams &p [[buffer(0)]],
+                       device const float *filmChannelDensity [[buffer(1)]],
+                       device const float *filmBaseDensity [[buffer(2)]],
+                       device const float *weights [[buffer(3)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= out.get_width() || gid.y >= out.get_height()) { return; }
+    float3 xyz = integrateTransmittance(film.read(gid).rgb, p.wavelengths, filmChannelDensity, filmBaseDensity, weights);
+    out.write(float4(encodeSRGB(p.xyzToRGB * (fmax(xyz, 0.0f) + 1e-10f)), 1), gid);
+}

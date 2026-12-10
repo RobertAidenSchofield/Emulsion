@@ -125,6 +125,9 @@ def main(negs: Path, out_dir: Path) -> None:
                  "captureSize": CAPTURE_SIZE, "defaultBag": DEFAULT_BAG, "stocks": stocks}
     (out_dir / "catalogue.json").write_text(json.dumps(catalogue, indent=1))
     print(f"{len(stocks)} stocks, {total / 1e6:.1f} MB of LUTs")
+    # Feel groups, taglines, W/C/G scales and chip names (Emulsion design).
+    import subprocess as sp
+    sp.run([sys.executable, str(Path(__file__).with_name("apply_curation.py")), str(out_dir / "catalogue.json")], check=True)
 
 
 if __name__ == "__main__":
