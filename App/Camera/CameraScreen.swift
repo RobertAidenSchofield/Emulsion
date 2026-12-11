@@ -67,6 +67,9 @@ struct CameraScreen: View {
     @State private var compareTask: Task<Void, Never>?
     /// Width of the side strip (iPhone Duo's outer display), 0 when there is none.
     @State private var sideStrip: CGFloat = 0
+    /// Window trailing safe-area inset reported by `HingeReader`, so we can ignore the trailing
+    /// safe area on our single `GeometryReader` without clipping touches in the side strip.
+    @State private var trailingSafeArea: CGFloat = 0
     /// Active camera occlusion regions (iPhone Duo's outer camera; the inner under-display camera
     /// while it streams), and where the viewfinder is, both in the screen's coordinate space.
     @State private var occlusions: [CGRect] = []
@@ -121,48 +124,46 @@ struct CameraScreen: View {
     }
 
     var body: some View {
-        // The reader reaches into the trailing safe area: on iPhone Duo's outer display that is an
-        // 84 pt strip the system keeps for vertical bars, which a camera screen has none of. The
-        // side rail (flash, flip, film) lives there; everywhere else the film toggle floats on the
-        // viewfinder's trailing edge.
-        // Read the trailing safe area *outside* ignoresSafeArea so we actually see iPhone Duo's
-        // 84 pt outer-display vertical bar inset; inside ignoresSafeArea, SwiftUI zeroes it out.
-        GeometryReader { outer in
-            let strip = Self.sideStripWidth(outer.safeAreaInsets.trailing)
-            GeometryReader { geo in
-                let main = CGSize(width: geo.size.width - strip, height: geo.size.height)
-                let division = geo.reservedRegions(kind: .division).first?.frame
-                let cameras = geo.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
-                // On the inner display nothing may sit under the under-display camera while it's on:
-                // the pages start below it. (One display: only the viewfinder's chrome moves.)
-                let pagesTop = division == nil ? 0 : min(cameras.filter { $0.minY < 80 && $0.minX < main.width && $0.height < 120 }.map(\.maxY).max() ?? 0, 80)
-                HStack(spacing: 0) {
-                    Group {
-                        if let d = division, d.width > d.height {
-                            stackedPages(division: d, size: main)        // inner display, fold across: page 5
-                        } else if let d = division {
-                            sideBySidePages(division: d, size: main)     // inner display, fold down the middle
-                        } else {
-                            singleDisplay(size: main)                     // outer display, other iPhones, open flat: page 1
-                        }
-                    }
-                    .padding(.top, pagesTop)
-                    .frame(width: main.width)
-                    if strip > 0 {
-                        sideStrip(height: geo.size.height, stripMinX: main.width,
-                                  occlusions: geo.reservedRegions(kind: .occlusion).map(\.frame))
-                            .frame(width: strip)
+        // The reader reaches into the trailing safe area: on iPhone Duo that is an 84 pt strip the
+        // system keeps for vertical bars (the outer display, and the inner one held wide), which
+        // a camera screen has none of. Controls go there instead (see `sideStrip`).
+        // A single GeometryReader with ignoresSafeArea keeps hit-testing active all the way to the
+        // trailing edge; `trailingSafeArea` comes from the window via `HingeReader`.
+        GeometryReader { geo in
+            let strip = Self.sideStripWidth(max(geo.safeAreaInsets.trailing, trailingSafeArea))
+            let main = CGSize(width: geo.size.width - strip, height: geo.size.height)
+            let division = geo.reservedRegions(kind: .division).first?.frame
+            let cameras = geo.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
+            // On the inner display nothing may sit under the under-display camera while it's on:
+            // the pages start below it. (One display: only the viewfinder's chrome moves.)
+            let pagesTop = division == nil ? 0 : min(cameras.filter { $0.minY < 80 && $0.minX < main.width && $0.height < 120 }.map(\.maxY).max() ?? 0, 80)
+            HStack(spacing: 0) {
+                Group {
+                    if let d = division, d.width > d.height {
+                        stackedPages(division: d, size: main)        // inner display, fold across: page 5
+                    } else if let d = division {
+                        sideBySidePages(division: d, size: main)     // inner display, fold down the middle
+                    } else {
+                        singleDisplay(size: main)                     // outer display, other iPhones, open flat: page 1
                     }
                 }
-                .coordinateSpace(.named(Self.space))
-                .onChange(of: strip, initial: true) { _, new in sideStrip = new }
-                .onChange(of: cameras, initial: true) { _, new in occlusions = new }
+                .padding(.top, pagesTop)
+                .frame(width: main.width)
+                if strip > 0 {
+                    sideStrip(width: strip, height: geo.size.height, stripMinX: main.width,
+                              occlusions: geo.reservedRegions(kind: .occlusion).map(\.frame))
+                        .frame(width: strip)
+                }
             }
-            .ignoresSafeArea(.container, edges: .trailing)
+            .coordinateSpace(.named(Self.space))
+            .onChange(of: strip, initial: true) { _, new in sideStrip = new }
+            .onChange(of: cameras, initial: true) { _, new in occlusions = new }
         }
+        .ignoresSafeArea(.container, edges: .trailing)
         .background(Em.bg.ignoresSafeArea())
         .foregroundStyle(Em.ink)
-        .background(HingeReader { model.hingeChanged($0, angle: $1) })
+        .background(HingeReader(onChange: { model.hingeChanged($0, angle: $1) },
+                                onTrailingSafeArea: { trailingSafeArea = $0 }))
         .sensoryFeedback(.selection, trigger: model.stock?.id)
         // Camera Control (iPhone 16 and later) and the volume buttons: a full press takes the picture.
         .onCameraCaptureEvent(isEnabled: tab == .camera) { event in
@@ -216,8 +217,13 @@ struct CameraScreen: View {
                 VStack(spacing: Em.space3) {
                     statusLine
                     suggestionPanel
-                    filmsOrDial(.horizontal, thickness: 64)
-                        .frame(height: 64)
+                    if sideStrip == 0 {
+                        filmsOrDial(.horizontal, thickness: 64)
+                            .frame(height: 64)
+                    } else if let dial {
+                        dialPanel(dial, .horizontal)
+                            .frame(height: 64)
+                    }
                     shutterGroup(.horizontal)
                 }
                 .fixedSize(horizontal: false, vertical: true)   // its natural height, however much room the ZStack offers
@@ -262,8 +268,13 @@ struct CameraScreen: View {
 
             VStack(spacing: Em.space4) {
                 Spacer(minLength: 0)
-                filmsOrDial(.horizontal, thickness: 72)
-                    .frame(height: 72)
+                if sideStrip == 0 {
+                    filmsOrDial(.horizontal, thickness: 72)
+                        .frame(height: 72)
+                } else if let dial {
+                    dialPanel(dial, .horizontal)
+                        .frame(height: 72)
+                }
                 shutterGroup(.horizontal, filmPill: true)
                 Spacer(minLength: 0)
             }
@@ -274,12 +285,15 @@ struct CameraScreen: View {
         .animation(.snappy(duration: 0.25), value: dial)
     }
 
-    /// Inner display open like a book: the picture on the left page; the wide layout's four
-    /// columns (settings, lenses, films or dial, shutter) on the right.
+    /// Inner display open like a book: the picture on the left page; the wide layout's columns
+    /// (settings, lenses, films or dial, shutter) on the right, the films in the side strip
+    /// if there is one.
     private func sideBySidePages(division d: CGRect, size: CGSize) -> some View {
         let pad = Em.space4, gap = Em.space3
         let pageWidth = max(size.width - d.maxX, 0)
-        let filmWidth = min(150, max(96, pageWidth - (88 + 52 + 96 + 3 * gap + 2 * pad)))
+        // Films are in the side strip when there is one; only an open dial takes a column here.
+        let filmsInPage = sideStrip == 0 || dial != nil
+        let filmWidth = min(150, max(96, pageWidth - (88 + 52 + gap + 96 + (filmsInPage ? 2 : 1) * gap + 2 * pad)))
         return HStack(spacing: 0) {
             viewfinder()
                 .overlay(alignment: .bottom) { statusOverlay }
@@ -291,7 +305,11 @@ struct CameraScreen: View {
             HStack(spacing: gap) {
                 column("settings", width: 88) { settingsGroup(.vertical) }
                 column("lens", width: 52) { lensGroup(.vertical) }
-                column("films", width: filmWidth) { filmsOrDial(.vertical, thickness: filmWidth) }
+                if sideStrip == 0 {
+                    column("films", width: filmWidth) { filmsOrDial(.vertical, thickness: filmWidth) }
+                } else if let dial {
+                    column("films", width: filmWidth) { dialPanel(dial, .vertical) }
+                }
                 column("shutter", width: 96) { shutterGroup(.vertical) }
             }
             .padding(pad)
@@ -301,13 +319,16 @@ struct CameraScreen: View {
     }
 
     /// The inner display open flat, wider than tall: settings down the left; the viewfinder at
-    /// full height; then the lenses, the films (or the dial being set) and the shutter column.
+    /// full height; then the lenses, the films (in the side strip, if there is one, except when
+    /// a dial is open) and the shutter column.
     private func wideLayout(size: CGSize) -> some View {
         let pad = Em.space4
         let settingsWidth: CGFloat = 88, lensWidth: CGFloat = 52, shutterWidth: CGFloat = 96
         let filmWidth = min(150, max(108, size.width * 0.15))
         let height = size.height - 2 * pad
-        let fixed = settingsWidth + lensWidth + filmWidth + shutterWidth + 4 * Em.space4 + 2 * pad
+        // Films are in the side strip when there is one: the picture gets its room unless a dial is open.
+        let filmsInMain = sideStrip == 0 || dial != nil
+        let fixed = settingsWidth + lensWidth + (filmsInMain ? filmWidth + Em.space4 : 0) + shutterWidth + 3 * Em.space4 + 2 * pad
         let finderWidth = min(size.width - fixed, height * model.effectiveAspect.portraitRatio)
         return HStack(spacing: 0) {
             column("settings", width: settingsWidth) { settingsGroup(.vertical) }
@@ -318,7 +339,11 @@ struct CameraScreen: View {
             Spacer(minLength: Em.space4)
             HStack(spacing: Em.space4) {
                 column("lens", width: lensWidth) { lensGroup(.vertical) }
-                column("films", width: filmWidth) { filmsOrDial(.vertical, thickness: filmWidth) }
+                if sideStrip == 0 {
+                    column("films", width: filmWidth) { filmsOrDial(.vertical, thickness: filmWidth) }
+                } else if let dial {
+                    column("films", width: filmWidth) { dialPanel(dial, .vertical) }
+                }
                 column("shutter", width: shutterWidth) { shutterGroup(.vertical) }
             }
         }
@@ -594,16 +619,21 @@ struct CameraScreen: View {
 
     // MARK: Side strip
 
-    /// iPhone Duo's outer display: flash in the strip, centred, well clear of the outer
-    /// camera at either end (its reported region, and a margin even if none is reported).
-    private func sideStrip(height: CGFloat, stripMinX: CGFloat, occlusions: [CGRect]) -> some View {
+    /// iPhone Duo's 84 pt side strip, otherwise dead space, used for flash and film selection.
+    /// Kept clear of the outer camera at the top (its reported region, and a margin even if none
+    /// is reported; the app is upright only) and of any camera at the bottom.
+    private func sideStrip(width: CGFloat, height: CGFloat, stripMinX: CGFloat, occlusions: [CGRect]) -> some View {
         let inStrip = occlusions.filter { $0.maxX > stripMinX }
         let top = max(inStrip.filter { $0.midY < height / 2 }.map(\.maxY).max() ?? 0, 110)
-        let bottom = max(inStrip.filter { $0.midY >= height / 2 }.map { height - $0.minY }.max() ?? 0, 110)
-        return VStack(spacing: Em.space4) {
-            EmIconButton(symbol: model.flash.symbol, label: "Flash \(model.flash.rawValue)",
-                         active: model.flash != .off) { model.cycleFlash() }
+        let bottom = max(inStrip.filter { $0.midY >= height / 2 }.map { height - $0.minY }.max() ?? 0, Em.space6)
+        let tileWidth = max(width - 2 * Em.space1, 56)
+        return VStack(spacing: Em.space2) {
+            flashButton(onPicture: false)
+            Em.line.frame(width: 40, height: 1)
+            filmStrip(.vertical, thickness: tileWidth)
+                .frame(maxHeight: .infinity)
         }
+        .padding(.horizontal, Em.space1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, top)
         .padding(.bottom, bottom)
@@ -761,15 +791,17 @@ struct CameraScreen: View {
     }
 
     /// Flip, the lenses and flash. Down a column: flip at the top, the longest lens above, flash
-    /// at the bottom. Across a phone's picture, on dark circles: flash · .5 1× · flip (flash in
-    /// iPhone Duo's side strip instead, when there is one).
+    /// at the bottom (unless flash is in the side strip). Across a phone's picture, on dark
+    /// circles: flash · .5 1× · flip (without flash when the side strip has it).
     private func lensGroup(_ axis: Axis) -> some View {
         let across = axis == .horizontal
         let layout = across ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         let lenses = model.info?.lenses ?? [.wide]
+        let flashInStrip = sideStrip > 0
         return layout {
             if across {
-                if sideStrip == 0 { flashButton(onPicture: true) } else { Color.clear.frame(width: Em.tapMin, height: Em.tapMin) }
+                if !flashInStrip { flashButton(onPicture: true) }
+                else { Color.clear.frame(width: Em.tapMin, height: Em.tapMin) }
             } else {
                 flipButton(onPicture: false)
             }
@@ -787,7 +819,11 @@ struct CameraScreen: View {
                 .sensoryFeedback(.selection, trigger: model.info?.lens)
             }
             Spacer(minLength: Em.space4)
-            if across { flipButton(onPicture: true) } else { flashButton(onPicture: false) }
+            if across {
+                flipButton(onPicture: true)
+            } else if !flashInStrip {
+                flashButton(onPicture: false)
+            }
         }
         .frame(maxWidth: across ? .infinity : nil, maxHeight: across ? nil : .infinity)
     }
@@ -854,9 +890,9 @@ struct CameraScreen: View {
     private func filmStrip(_ axis: Axis, thickness: CGFloat) -> some View {
         let across = axis == .horizontal
         // Down a column the tiles are as wide as it; along a row, as tall as it.
-        let tileHeight = across ? thickness : (thickness * 0.66).rounded()
+        let tileHeight = across ? thickness : max(56, (thickness * 0.66).rounded())
         let tileWidth: CGFloat? = across ? (thickness * 1.45).rounded() : nil
-        let band: CGFloat = across ? 20 : 24
+        let band: CGFloat = across || thickness < 90 ? 20 : 24
         let layout = across ? AnyLayout(HStackLayout(spacing: Em.space2)) : AnyLayout(VStackLayout(spacing: Em.space3))
         return ScrollViewReader { proxy in
             ScrollView(across ? .horizontal : .vertical, showsIndicators: false) {

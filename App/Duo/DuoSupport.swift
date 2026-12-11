@@ -7,24 +7,53 @@ import UIKit
 /// layout comes from reserved regions, never from the angle.
 struct HingeReader: UIViewRepresentable {
     let onChange: (UIHinge.Status?, CGFloat) -> Void
+    var onTrailingSafeArea: ((CGFloat) -> Void)? = nil
 
-    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange, onTrailingSafeArea: onTrailingSafeArea) }
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> HingeHostView {
+        let view = HingeHostView()
         view.isUserInteractionEnabled = false
         let coordinator = context.coordinator
+        view.onTrailingSafeArea = { coordinator.reportTrailingSafeArea($0) }
         view.addInteraction(UIHingeInteraction { _, update in
             coordinator.onChange(update.hinge?.status, update.hinge?.angle ?? 0)
         })
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) { context.coordinator.onChange = onChange }
+    func updateUIView(_ view: HingeHostView, context: Context) {
+        context.coordinator.onChange = onChange
+        context.coordinator.onTrailingSafeArea = onTrailingSafeArea
+        view.reportSafeArea()
+    }
+
+    final class HingeHostView: UIView {
+        var onTrailingSafeArea: ((CGFloat) -> Void)?
+        override func didMoveToWindow() { super.didMoveToWindow(); reportSafeArea() }
+        override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); reportSafeArea() }
+        override func layoutSubviews() { super.layoutSubviews(); reportSafeArea() }
+        func reportSafeArea() {
+            guard let window else { return }
+            let insets = window.safeAreaInsets
+            let trailing = effectiveUserInterfaceLayoutDirection == .rightToLeft ? insets.left : insets.right
+            onTrailingSafeArea?(trailing)
+        }
+    }
 
     final class Coordinator {
         var onChange: (UIHinge.Status?, CGFloat) -> Void
-        init(onChange: @escaping (UIHinge.Status?, CGFloat) -> Void) { self.onChange = onChange }
+        var onTrailingSafeArea: ((CGFloat) -> Void)?
+        private var lastTrailing: CGFloat?
+        init(onChange: @escaping (UIHinge.Status?, CGFloat) -> Void, onTrailingSafeArea: ((CGFloat) -> Void)?) {
+            self.onChange = onChange
+            self.onTrailingSafeArea = onTrailingSafeArea
+        }
+        func reportTrailingSafeArea(_ value: CGFloat) {
+            guard lastTrailing != value else { return }
+            lastTrailing = value
+            onTrailingSafeArea?(value)
+        }
     }
 }
 
