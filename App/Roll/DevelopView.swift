@@ -51,16 +51,41 @@ struct DevelopView: View {
     @ViewBuilder
     private func content(_ edit: DevelopModel) -> some View {
         GeometryReader { geo in
-            let division = geo.reservedRegions(kind: .division).first?.frame
-            let fold = division.flatMap { $0.height > $0.width ? $0 : nil }
-            let wide = fold != nil || (geo.size.width > geo.size.height && geo.size.width > 600)
-            if wide {
-                let photoWidth = fold?.minX ?? max(geo.size.width - min(400, geo.size.width * 0.42), 0)
+            let division = geo.reservedRegions(kind: .division).first(where: { $0.isActive && ($0.frame.width > 0 || $0.frame.height > 0) })?.frame
+            let verticalFold = division.flatMap { $0.height > $0.width ? $0 : nil }
+            let horizontalFold = division.flatMap { $0.width > $0.height ? $0 : nil }
+            let wide = verticalFold != nil || (horizontalFold == nil && geo.size.width > geo.size.height && geo.size.width > 600)
+            if let fold = horizontalFold {
+                // Tabletop: picture on the upper tilted screen, controls on the lower stable base.
+                VStack(spacing: 0) {
+                    photoPane(edit, both: false, stacked: false)
+                        .padding(.horizontal, Em.space4)
+                        .padding(.vertical, Em.space2)
+                        .frame(height: max(fold.minY, 120))
+                    Color.clear.frame(height: fold.height)
+                    VStack(spacing: Em.space3) {
+                        toolBar(edit).padding(.horizontal, Em.space4).padding(.top, Em.space2)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: Em.space4) {
+                                if let message = edit.message {
+                                    Text(message).font(Em.callout).foregroundStyle(Em.inkMuted)
+                                }
+                                toolPane(edit, columns: 2)
+                            }
+                            .padding(.horizontal, Em.space4)
+                            .padding(.bottom, Em.space3)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+            } else if wide {
+                let photoWidth = verticalFold?.minX ?? max(geo.size.width - min(400, geo.size.width * 0.42), 0)
                 HStack(spacing: 0) {
                     photoPane(edit, both: true, stacked: geo.size.height > photoWidth)
                         .padding(Em.space3)
                         .frame(width: photoWidth)
-                    if let fold { Color.clear.frame(width: fold.width) }
+                    if let fold = verticalFold { Color.clear.frame(width: fold.width) }
                     VStack(alignment: .leading, spacing: Em.space3) {
                         toolBar(edit).padding(.horizontal, Em.space4).padding(.top, Em.space3)
                         ScrollView {
@@ -78,7 +103,7 @@ struct DevelopView: View {
                 }
                 .onAppear {
                     // Open like a book: the negative on the page beside the print, once.
-                    if fold != nil, !bookDefaulted { bookDefaulted = true; edit.showNegativeInLab = true }
+                    if verticalFold != nil, !bookDefaulted { bookDefaulted = true; edit.showNegativeInLab = true }
                 }
             } else {
                 // Phone: the photo at its own shape (no empty bands), and every bit of height it

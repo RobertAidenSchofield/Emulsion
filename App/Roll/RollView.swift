@@ -47,22 +47,34 @@ struct RollView: View {
 
     var body: some View {
         GeometryReader { geo in
-            if let d = geo.reservedRegions(kind: .division).first?.frame, d.height > d.width {
-                // Light table: roll | crease | loupe.
-                HStack(spacing: 0) {
-                    NavigationStack { sheet(onOpen: { loupe = $0 }) }.frame(width: d.minX)
-                    Em.line.frame(width: max(d.width, 1))
-                    NavigationStack {
-                        if let loupe { DevelopView(shot: loupe, model: model).id(loupe.id) }
-                        else { ContentUnavailableView("Pick a frame", systemImage: "rectangle.on.rectangle",
-                                                     description: Text("It opens here, under the loupe.")) }
+            let bookFold = geo.reservedRegions(kind: .division)
+                .first(where: { $0.isActive && $0.frame.height > $0.frame.width && $0.frame.width > 0 })?.frame
+            Group {
+                if let d = bookFold {
+                    // Light table: roll | crease | loupe.
+                    HStack(spacing: 0) {
+                        NavigationStack { sheet(onOpen: { loupe = $0 }) }.frame(width: d.minX)
+                        Em.line.frame(width: max(d.width, 1))
+                        NavigationStack {
+                            if let loupe { DevelopView(shot: loupe, model: model).id(loupe.id) }
+                            else { ContentUnavailableView("Pick a frame", systemImage: "rectangle.on.rectangle",
+                                                         description: Text("It opens here, under the loupe.")) }
+                        }
+                        .environment(\.colorScheme, .dark)
                     }
-                    .environment(\.colorScheme, .dark)
+                } else {
+                    NavigationStack(path: $path) {
+                        sheet(onOpen: { path.append($0) })
+                            .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model) }
+                    }
                 }
-            } else {
-                NavigationStack(path: $path) {
-                    sheet(onOpen: { path.append($0) })
-                        .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model) }
+            }
+            .onChange(of: bookFold != nil) { _, isBook in
+                if isBook, let active = path.last {
+                    loupe = active
+                    path.removeAll()
+                } else if !isBook, let active = loupe, path.isEmpty {
+                    path = [active]
                 }
             }
         }
