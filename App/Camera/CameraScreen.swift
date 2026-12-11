@@ -18,6 +18,7 @@ struct RootView: View {
             CameraScreen(model: model, liveTiles: liveTiles, tab: $tab)
                 .environment(\.colorScheme, .dark)
                 .modifier(FakeScreenSize())
+                .ignoresSafeArea(edges: .trailing)
 
             if tab != .camera {
                 Group {
@@ -41,6 +42,8 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+        .toolbarVerticalBehavior(.disabled)
+        .statusBarHidden(tab == .camera)
         .task {
             shelfPreviews = ShelfPreviews(renderer: model.renderer)
             liveTiles = LiveTiles(renderer: model.renderer)
@@ -65,10 +68,10 @@ struct CameraScreen: View {
     @State private var exposureTicks = 0
     @State private var lockFeedback = 0
     @State private var compareTask: Task<Void, Never>?
-    /// Width of the side strip (iPhone Duo's outer display), 0 when there is none.
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
+    /// Width of the side strip (iPhone Duo's outer display, and inner display held wide), 0 when there is none.
     @State private var sideStrip: CGFloat = 0
-    /// Window trailing safe-area inset reported by `HingeReader`, so we can ignore the trailing
-    /// safe area on our single `GeometryReader` without clipping touches in the side strip.
+    /// Window trailing safe-area inset reported by `HingeReader`, as a fallback alongside `toolbarVerticalEdge`.
     @State private var trailingSafeArea: CGFloat = 0
     /// Active camera occlusion regions (iPhone Duo's outer camera; the inner under-display camera
     /// while it streams), and where the viewfinder is, both in the screen's coordinate space.
@@ -118,19 +121,18 @@ struct CameraScreen: View {
         return c
     }
 
-    private static func sideStripWidth(_ trailingInset: CGFloat) -> CGFloat {
-        let inset = max(trailingInset, CGFloat(UserDefaults.standard.double(forKey: "EmulsionSideStrip")))
+    private static func sideStripWidth(_ trailingInset: CGFloat, verticalEdge: HorizontalEdge?) -> CGFloat {
+        let duoStrip: CGFloat = verticalEdge == .trailing ? 84 : 0
+        let inset = max(max(trailingInset, duoStrip), CGFloat(UserDefaults.standard.double(forKey: "EmulsionSideStrip")))
         return inset >= 56 ? inset : 0
     }
 
     var body: some View {
-        // The reader reaches into the trailing safe area: on iPhone Duo that is an 84 pt strip the
-        // system keeps for vertical bars (the outer display, and the inner one held wide), which
-        // a camera screen has none of. Controls go there instead (see `sideStrip`).
-        // A single GeometryReader with ignoresSafeArea keeps hit-testing active all the way to the
-        // trailing edge; `trailingSafeArea` comes from the window via `HingeReader`.
+        // On iPhone Duo (outer display, and inner display held wide), `toolbarVerticalBehavior(.disabled)`
+        // turns off the system vertical bar / vertical status bar overlay so touches reach the right
+        // edge, while `toolbarVerticalEdge == .trailing` still tells us to reserve our 84 pt `sideStrip`.
         GeometryReader { geo in
-            let strip = Self.sideStripWidth(max(geo.safeAreaInsets.trailing, trailingSafeArea))
+            let strip = Self.sideStripWidth(max(geo.safeAreaInsets.trailing, trailingSafeArea), verticalEdge: toolbarVerticalEdge)
             let main = CGSize(width: geo.size.width - strip, height: geo.size.height)
             let division = geo.reservedRegions(kind: .division).first?.frame
             let cameras = geo.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
@@ -159,16 +161,18 @@ struct CameraScreen: View {
             .onChange(of: strip, initial: true) { _, new in sideStrip = new }
             .onChange(of: cameras, initial: true) { _, new in occlusions = new }
         }
-        .ignoresSafeArea(.container, edges: .trailing)
         .background(Em.bg.ignoresSafeArea())
         .foregroundStyle(Em.ink)
         .background(HingeReader(onChange: { model.hingeChanged($0, angle: $1) },
                                 onTrailingSafeArea: { trailingSafeArea = $0 }))
-        .sensoryFeedback(.selection, trigger: model.stock?.id)
-        // Camera Control (iPhone 16 and later) and the volume buttons: a full press takes the picture.
-        .onCameraCaptureEvent(isEnabled: tab == .camera) { event in
-            if event.phase == .ended { Task { await model.shutterPressed() } }
+        // Keep `_AVKit_SwiftUI`'s UIView wrapper in `.background` so it never clips touches in `sideStrip`.
+        .background {
+            Color.clear
+                .onCameraCaptureEvent(isEnabled: tab == .camera) { event in
+                    if event.phase == .ended { Task { await model.shutterPressed() } }
+                }
         }
+        .sensoryFeedback(.selection, trigger: model.stock?.id)
         // The subject sees the film look on the outer display while you shoot on the inner one.
         // Only while the camera tab shows, and only when switched on: otherwise the outer display sleeps.
         .sceneAccessory {
@@ -180,6 +184,7 @@ struct CameraScreen: View {
             }
             .onAvailabilityChange { model.subjectViewAvailabilityChanged($0) }
         }
+        .ignoresSafeArea(edges: .trailing)
         .task(id: "\(model.lastShot?.path ?? "")|\(model.rollVersion)") {
             if let newest = RollStore.shots().first {
                 lastThumbnail = await Thumbnails.load(newest.isDeveloped ? newest.jpeg : newest.dng, maxPixels: 160)
@@ -905,6 +910,7 @@ struct CameraScreen: View {
                             .frame(maxWidth: across ? nil : .infinity)
                             .frame(height: tileHeight)
                             .background(Em.surfaceRaised, in: .rect(cornerRadius: 12))
+                            .contentShape(.rect(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("All films")
