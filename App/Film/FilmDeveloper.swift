@@ -123,28 +123,39 @@ actor FilmDeveloper {
         ])
     }
 
+    /// Pre-downloads Core Image RAW 9 on-demand Neural Engine demosaic/denoise models in the background.
+    static func prepareRAW9Resources(timeout: TimeInterval = 30) async {
+        if #available(iOS 27.2, macOS 27.2, *) {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                _ = CIRAWFilter.downloadAllResources(timeout: timeout) { _ in
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
     /// Develops and writes the JPEG to `output`, all off the main thread.
-    func develop(rawAt url: URL, stock: Stock, settings: DevelopSettings = .init(), writingTo output: URL) throws -> DevelopResult {
-        let result = try develop(rawAt: url, stock: stock, settings: settings)
+    func develop(rawAt url: URL, stock: Stock, settings: DevelopSettings = .init(), writingTo output: URL) async throws -> DevelopResult {
+        let result = try await develop(rawAt: url, stock: stock, settings: settings)
         try result.jpeg.write(to: output, options: .atomic)
         return result
     }
 
-    func develop(rawAt url: URL, stock: Stock, settings: DevelopSettings = .init(), quality: Double = 0.92) throws -> DevelopResult {
-        try develop(.raw(url), stock: stock, settings: settings, quality: quality)
+    func develop(rawAt url: URL, stock: Stock, settings: DevelopSettings = .init(), quality: Double = 0.92) async throws -> DevelopResult {
+        try await develop(.raw(url), stock: stock, settings: settings, quality: quality)
     }
 
-    func preview(rawAt url: URL, stock: Stock, settings: DevelopSettings, maxPixels: Int = 2_500_000) throws -> DevelopPreview {
-        try preview(.raw(url), stock: stock, settings: settings, maxPixels: maxPixels)
+    func preview(rawAt url: URL, stock: Stock, settings: DevelopSettings, maxPixels: Int = 2_500_000) async throws -> DevelopPreview {
+        try await preview(.raw(url), stock: stock, settings: settings, maxPixels: maxPixels)
     }
 
     /// Full-resolution render to JPEG (the spectral engine caps the decode at `spectralMaxPixels`).
     /// - Parameter outputSize: scale the result to this size (the Photos extension renders the
     ///   spectral engine smaller than the photo, but must hand back a full-size image).
     func develop(_ source: FilmSource, stock: Stock, settings: DevelopSettings = .init(), quality: Double = 0.92,
-                 outputSize: CGSize? = nil) throws -> DevelopResult {
+                 outputSize: CGSize? = nil) async throws -> DevelopResult {
         let start = Date()
-        let film = try renderFilm(source, stock: stock, settings: settings, maxPixels: nil, cacheScene: false)
+        let film = try await renderFilm(source, stock: stock, settings: settings, maxPixels: nil, cacheScene: false)
         var image = PhotoEditRenderer.apply(settings.edit, to: film.image)
         if let outputSize, abs(outputSize.width - image.extent.width) > 1 {
             let scale = outputSize.width / image.extent.width
@@ -165,7 +176,7 @@ actor FilmDeveloper {
     /// stock or exposure only reruns the film simulation.
     /// - Parameter uncropped: the whole turned and straightened picture (the crop tool draws its frame over it).
     func preview(_ source: FilmSource, stock: Stock, settings: DevelopSettings, maxPixels: Int = 2_500_000,
-                 withNegative: Bool = false, uncropped: Bool = false) throws -> DevelopPreview {
+                 withNegative: Bool = false, uncropped: Bool = false) async throws -> DevelopPreview {
         // The film render is cached: moving an editor slider reruns only the edit, not the film.
         var filmSettings = settings
         filmSettings.edit = .neutral
@@ -174,8 +185,8 @@ actor FilmDeveloper {
         if let cached = previewFilm, cached.key == key {
             film = cached.film
         } else {
-            let fresh = try renderFilm(source, stock: stock, settings: filmSettings, maxPixels: maxPixels, cacheScene: true,
-                                       keepNegative: withNegative)
+            let fresh = try await renderFilm(source, stock: stock, settings: filmSettings, maxPixels: maxPixels, cacheScene: true,
+                                             keepNegative: withNegative)
             film = try materialised(fresh)
             previewFilm = (key, film)
         }
@@ -262,12 +273,12 @@ actor FilmDeveloper {
     }
 
     private func renderFilm(_ source: FilmSource, stock: Stock, settings: DevelopSettings, maxPixels: Int?,
-                            cacheScene: Bool, keepNegative: Bool = false) throws -> FilmImage {
+                            cacheScene: Bool, keepNegative: Bool = false) async throws -> FilmImage {
         var negative: CIImage?
         let spectralStock = spectral != nil ? spectralData(for: stock) : nil
         // Same decode for both engines when previewing, so switching stocks reuses it.
         let limit = maxPixels ?? (spectralStock != nil ? spectralMaxPixels : nil)
-        let scene = try decodedScene(source, maxPixels: limit, warmth: settings.warmth, cache: cacheScene)
+        let scene = try await decodedScene(source, maxPixels: limit, warmth: settings.warmth, cache: cacheScene)
         let sceneTexture = scene.texture
         let ev = (settings.autoExposure ? scene.meterEV : 0) + settings.exposureEV
         let width = sceneTexture.width, height = sceneTexture.height
@@ -313,11 +324,11 @@ actor FilmDeveloper {
                          width: size.0, height: size.1, decoderVersion: scene.decoderVersion)
     }
 
-    private func decodedScene(_ source: FilmSource, maxPixels: Int?, warmth: Double, cache: Bool) throws -> DecodedScene {
+    private func decodedScene(_ source: FilmSource, maxPixels: Int?, warmth: Double, cache: Bool) async throws -> DecodedScene {
         let key = "\(source.key)|\(maxPixels ?? 0)|\(warmth)"
         if cache, let cached = previewScene, cached.key == key { return cached }
         let (scene, version) = switch source {
-        case .raw(let url): try decodeSceneLinear(url, maxPixels: maxPixels, warmth: warmth)
+        case .raw(let url): try await decodeSceneLinear(url, maxPixels: maxPixels, warmth: warmth)
         case .image(let url, let orientation): try decodeImageLinear(url, orientation: orientation, maxPixels: maxPixels, warmth: warmth)
         }
         let meterEV = measureAutoExposureEV(scene)
@@ -521,16 +532,30 @@ actor FilmDeveloper {
         return (image, "image")
     }
 
-    /// Apple's default decoder for the file first; other versions only as fallbacks if it returns
-    /// nothing or non-finite values (as Negs does). Pinning the newest version is not safe:
-    /// with it pinned, decodes at ≤ 0.5× scale came out about a stop darker with a different
-    /// colour balance, so previews and full renders disagreed.
-    private func decodeSceneLinear(_ url: URL, maxPixels: Int? = nil, warmth: Double = 0) throws -> (CIImage, String) {
+    /// Prefers Core Image RAW 9 (Neural Engine joint demosaic/denoise, downloading its on-demand
+    /// model if needed) when supported by the file, then falls back to Apple's default decoder and
+    /// older versions if a version fails or produces non-finite values.
+    private func decodeSceneLinear(_ url: URL, maxPixels: Int? = nil, warmth: Double = 0) async throws -> (CIImage, String) {
         guard let probe = CIRAWFilter(imageURL: url) else { throw DevelopError.unreadableRAW }
-        let fallbacks = probe.supportedDecoderVersions.sorted { $0.rawValue > $1.rawValue }
-        for version in [nil] + fallbacks.map(Optional.some) {
+        let supported = probe.supportedDecoderVersions
+        var candidates: [CIRAWDecoderVersion?] = []
+        if #available(iOS 27.0, macOS 27.0, *) {
+            for v in [CIRAWDecoderVersion.version9, .version9DNG] where supported.contains(v) {
+                candidates.append(v)
+            }
+        }
+        candidates.append(nil)
+        for v in supported.sorted(by: { $0.rawValue > $1.rawValue }) where !candidates.contains(v) {
+            candidates.append(v)
+        }
+        for version in candidates {
             guard let raw = CIRAWFilter(imageURL: url) else { continue }
             if let version { raw.decoderVersion = version }
+            if #available(iOS 27.0, macOS 27.0, *),
+               raw.decoderVersion == .version9 || raw.decoderVersion == .version9DNG {
+                let ready = await downloadRAWResources(for: raw, timeout: 15)
+                if !ready { continue }
+            }
             let native = raw.nativeSize.width * raw.nativeSize.height
             if let maxPixels, native > CGFloat(maxPixels) {
                 raw.scaleFactor = Float((CGFloat(maxPixels) / native).squareRoot())
@@ -551,6 +576,15 @@ actor FilmDeveloper {
             }
         }
         throw DevelopError.noDecoderOutput
+    }
+
+    @available(iOS 27.0, macOS 27.0, *)
+    private func downloadRAWResources(for raw: CIRAWFilter, timeout: TimeInterval) async -> Bool {
+        await withCheckedContinuation { continuation in
+            _ = raw.downloadResources(timeout: timeout) { error in
+                continuation.resume(returning: error == nil)
+            }
+        }
     }
 
     /// Cheap check on a small downscaled copy.

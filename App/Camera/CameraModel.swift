@@ -366,6 +366,8 @@ final class CameraModel {
                 return
             }
             status = info.availableKinds.isEmpty ? .failed(CameraError.noRaw.localizedDescription) : .running
+            // Pre-download Core Image RAW 9 on-demand Neural Engine models in the background.
+            Task(priority: .utility) { await FilmDeveloper.prepareRAW9Resources() }
         } catch {
             status = .failed(error.localizedDescription)
         }
