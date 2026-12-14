@@ -82,17 +82,19 @@ extension View {
 struct EmShutter: View {
     var busy = false
     var hapticsEnabled = true
+    var diameter: CGFloat = 80
     let action: () -> Void
 
     var body: some View {
+        let inner = max(diameter - 16, 44)
         Button(action: action) {
             ZStack {
                 Circle()
                     .strokeBorder(Em.shutterWhite.opacity(0.9), lineWidth: 4)
-                    .frame(width: 80, height: 80)
+                    .frame(width: diameter, height: diameter)
                 Circle()
                     .fill(Em.shutterWhite.opacity(busy ? 0.55 : 1))
-                    .frame(width: 64, height: 64)
+                    .frame(width: inner, height: inner)
             }
             .contentShape(.circle)
         }
@@ -214,6 +216,7 @@ struct EmCircleButton: View {
     let label: String
     var active = false
     var size: CGFloat = 36
+    var hitSize: CGFloat = Em.tapMin
     let action: () -> Void
 
     var body: some View {
@@ -224,7 +227,7 @@ struct EmCircleButton: View {
                 .frame(width: size, height: size)
                 .background(Em.surface, in: .circle)
                 .overlay(Circle().strokeBorder(Em.line, lineWidth: 1))
-                .frame(minWidth: Em.tapMin, minHeight: Em.tapMin)
+                .frame(minWidth: hitSize, minHeight: hitSize)
                 .contentShape(.circle)
         }
         .buttonStyle(TactileScaleStyle())
@@ -239,18 +242,21 @@ struct EmUtilityChip: View {
     var mono = true
     var active = false
     var filled = false
+    var compact = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(mono ? Em.edge : Em.labelSm.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .foregroundStyle(filled ? Em.onAmber : (active ? Em.amber : Em.ink))
-                .padding(.horizontal, Em.space3)
-                .frame(minHeight: 32)
+                .padding(.horizontal, compact ? Em.space2 : Em.space3)
+                .frame(minHeight: compact ? 30 : 32)
                 .background(filled ? Em.amber : (active ? Em.surfaceRaised : Em.surface), in: .capsule)
                 .overlay(Capsule().strokeBorder(filled ? Em.amber : Em.line, lineWidth: 1))
-                .frame(minHeight: Em.tapMin)
+                .frame(minHeight: compact ? 36 : Em.tapMin)
                 .contentShape(.capsule)
         }
         .buttonStyle(TactileScaleStyle())

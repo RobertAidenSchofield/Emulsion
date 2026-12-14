@@ -173,23 +173,108 @@ struct CameraScreen: View {
 
     // MARK: Layouts
 
-    /// Portrait phone layout: top utility bar, optical viewfinder with quiet telemetry strip below,
-    /// progressive-disclosure EV/Film drawers, thumb-zone control deck, and unified bottom tab pill.
-    /// Wider than tall (iPhone Duo open flat, landscape): the wide layout.
+    /// Single-display layout:
+    /// - Landscape (iPhone Duo unfolded flat): two-pane `wideLayout`.
+    /// - Short portrait (iPhone Duo closed outer display ~678 pt tall, or Split View):
+    ///   full-width optical viewfinder sits beneath floating top & bottom gradient scrims so the
+    ///   picture is never shrunk horizontally, top controls clear the outer front camera via
+    ///   `chromeClearance`, and EV/Film drawers float without resizing the viewfinder.
+    /// - Tall portrait (standard iPhone): clean stacked top bar, viewfinder, telemetry, and deck.
     @ViewBuilder private func singleDisplay(size: CGSize) -> some View {
         if size.width > size.height {
             wideLayout(size: size)
         } else {
-            VStack(spacing: Em.space3) {
-                portraitTopBar
+            let fullWidth = max(size.width - Em.space4, 1)
+            let pictureHeight = fullWidth / model.effectiveAspect.portraitRatio
+            let overlayMode = pictureHeight + 250 > size.height
 
-                VStack(spacing: Em.space2) {
-                    viewfinder(chrome: false)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    telemetryStrip
+            if overlayMode {
+                closedDuoPortrait(size: size)
+            } else {
+                VStack(spacing: Em.space3) {
+                    portraitTopBar(compact: false)
+
+                    VStack(spacing: Em.space2) {
+                        viewfinder(chrome: false)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        telemetryStrip
+                    }
+                    .frame(maxHeight: .infinity)
+
+                    statusLine
+                    suggestionPanel
+
+                    if let dial {
+                        portraitDialDrawer(dial)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    } else if showingFilmDrawer {
+                        portraitFilmDrawer
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
+
+                    VStack(spacing: Em.space3) {
+                        portraitSecondaryRow
+                        portraitShutterRow(compact: false)
+                        EmTabBar(selection: $tab)
+                    }
+                    .frame(maxWidth: 520)
                 }
-                .frame(maxHeight: .infinity)
+                .padding(.horizontal, Em.space4)
+                .padding(.vertical, Em.space2)
+                .animation(.easeOut(duration: 0.22), value: dial)
+                .animation(.easeOut(duration: 0.22), value: showingFilmDrawer)
+            }
+        }
+    }
 
+    /// Optimized portrait layout for iPhone Duo's shorter closed outer display (~678 pt tall):
+    /// keeps the live optical viewfinder full-width (never letterboxed sideways), floats top &
+    /// bottom chrome over soft scrims, steps top controls clear of the outer camera occlusion,
+    /// and floats EV/Film drawers over the lower frame with zero viewfinder jump.
+    private func closedDuoPortrait(size: CGSize) -> some View {
+        let clear = chromeClearance
+        return ZStack {
+            // Full-width optical viewfinder anchored high so maximum glass stays visible above the deck.
+            VStack(spacing: 0) {
+                viewfinder(chrome: false)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, Em.space2)
+                    .padding(.top, Em.space1)
+                Spacer(minLength: 0)
+            }
+
+            // Floating top utility bar + quiet telemetry over soft top scrim (clears outer front camera).
+            VStack(spacing: Em.space1) {
+                portraitTopBar(compact: true)
+                    .padding(.leading, clear.topLeading)
+                    .padding(.trailing, clear.topTrailing)
+                telemetryStrip
+                    .padding(.horizontal, Em.space2)
+                    .padding(.vertical, 4)
+                    .background(Em.surfaceLowest.opacity(0.62), in: .capsule)
+                    .padding(.leading, clear.topLeading)
+                    .padding(.trailing, clear.topTrailing)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Em.space3)
+            .padding(.top, max(Em.space2, clear.top + Em.space1))
+            .background(alignment: .top) {
+                LinearGradient(
+                    stops: [
+                        .init(color: Em.bg.opacity(0.78), location: 0),
+                        .init(color: Em.bg.opacity(0.35), location: 0.65),
+                        .init(color: Em.bg.opacity(0), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 112 + clear.top)
+                .allowsHitTesting(false)
+            }
+
+            // Floating bottom thumb-zone deck + inline drawers over soft bottom scrim.
+            VStack(spacing: Em.space2) {
+                Spacer(minLength: 0)
                 statusLine
                 suggestionPanel
 
@@ -201,28 +286,45 @@ struct CameraScreen: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
 
-                VStack(spacing: Em.space3) {
-                    portraitSecondaryRow
-                    portraitShutterRow
-                    EmTabBar(selection: $tab)
-                }
-                .frame(maxWidth: 520)
+                portraitSecondaryRow
+                portraitShutterRow(compact: true)
+                EmTabBar(selection: $tab)
             }
-            .padding(.horizontal, Em.space4)
-            .padding(.vertical, Em.space2)
-            .animation(.easeOut(duration: 0.22), value: dial)
-            .animation(.easeOut(duration: 0.22), value: showingFilmDrawer)
+            .padding(.horizontal, Em.space3)
+            .padding(.bottom, Em.space2)
+            .background(alignment: .bottom) {
+                LinearGradient(
+                    stops: [
+                        .init(color: Em.bg.opacity(0), location: 0),
+                        .init(color: Em.bg.opacity(0.72), location: 0.32),
+                        .init(color: Em.bg.opacity(0.95), location: 0.72),
+                        .init(color: Em.bg, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: (dial != nil || showingFilmDrawer) ? 310 : 210)
+                .allowsHitTesting(false)
+            }
         }
+        .animation(.easeOut(duration: 0.2), value: dial)
+        .animation(.easeOut(duration: 0.2), value: showingFilmDrawer)
     }
 
-    /// Top utility bar above the viewfinder: Settings · Aspect · Flash on left; RAW · AUTO/MANUAL on right.
-    private var portraitTopBar: some View {
-        HStack(spacing: Em.space2) {
-            HStack(spacing: Em.space2) {
-                EmCircleButton(symbol: "slider.horizontal.3", label: "Camera settings") {
+    /// Top utility bar: Settings · Aspect · Flash on left; RAW · AUTO/MANUAL on right.
+    private func portraitTopBar(compact: Bool = false) -> some View {
+        let gap: CGFloat = compact ? 6 : Em.space2
+        return HStack(spacing: gap) {
+            HStack(spacing: gap) {
+                EmCircleButton(
+                    symbol: "slider.horizontal.3",
+                    label: "Camera settings",
+                    size: compact ? 32 : 36,
+                    hitSize: compact ? 36 : Em.tapMin
+                ) {
                     showingSettings = true
                 }
-                EmUtilityChip(title: model.effectiveAspect.rawValue, mono: true) {
+                EmUtilityChip(title: model.effectiveAspect.rawValue, mono: true, compact: compact) {
                     withAnimation(.easeOut(duration: 0.16)) { model.cycleAspect() }
                 }
                 .disabled(model.waistLevel)
@@ -231,24 +333,28 @@ struct CameraScreen: View {
                 EmCircleButton(
                     symbol: model.flash.symbol,
                     label: "Flash \(model.flash.rawValue)",
-                    active: model.flash != .off
+                    active: model.flash != .off,
+                    size: compact ? 32 : 36,
+                    hitSize: compact ? 36 : Em.tapMin
                 ) {
                     model.cycleFlash()
                 }
             }
 
-            Spacer(minLength: Em.space2)
+            Spacer(minLength: 4)
 
-            HStack(spacing: Em.space2) {
+            HStack(spacing: gap) {
                 let canSwitchRaw = !model.isFront && model.availableKinds.count > 1
                 Text(model.isFront ? "HEIF" : (model.rawKind == .proRAW ? "ProRAW" : "RAW"))
                     .font(Em.edge)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .foregroundStyle(canSwitchRaw ? Em.ink : Em.inkMuted)
-                    .padding(.horizontal, Em.space3)
-                    .frame(minHeight: 32)
+                    .padding(.horizontal, compact ? Em.space2 : Em.space3)
+                    .frame(minHeight: compact ? 30 : 32)
                     .background(Em.surfaceRaised, in: .capsule)
                     .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
-                    .frame(minHeight: Em.tapMin)
+                    .frame(minHeight: compact ? 36 : Em.tapMin)
                     .contentShape(.capsule)
                     .onTapGesture { if canSwitchRaw { switchRawKind() } }
                     .onLongPressGesture { showingDebug.toggle() }
@@ -258,7 +364,8 @@ struct CameraScreen: View {
                 EmUtilityChip(
                     title: model.isManual ? "MANUAL" : "AUTO",
                     mono: true,
-                    filled: true
+                    filled: true,
+                    compact: compact
                 ) {
                     withAnimation(.easeOut(duration: 0.16)) {
                         model.setManual(!model.isManual)
@@ -540,15 +647,23 @@ struct CameraScreen: View {
     }
 
     /// Row 2 of thumb-zone deck: Roll thumbnail + counter · Tactile shutter · Flip camera.
-    private var portraitShutterRow: some View {
-        HStack {
-            portraitRollPreview
+    private func portraitShutterRow(compact: Bool = false) -> some View {
+        let sideSize: CGFloat = compact ? 44 : 48
+        return HStack {
+            portraitRollPreview(size: sideSize)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            shutter
+            EmShutter(
+                busy: model.isCapturing || model.countdown != nil,
+                hapticsEnabled: model.shutterHaptics,
+                diameter: compact ? 72 : 80
+            ) {
+                Task { await model.shutterPressed() }
+            }
+            .disabled(!(model.info.map { $0.isFront || $0.availableKinds.contains(model.rawKind) } ?? false))
             EmCircleButton(
                 symbol: "arrow.triangle.2.circlepath",
                 label: model.isFront ? "Switch to main camera" : "Switch to front camera",
-                size: 48
+                size: sideSize
             ) {
                 Task { await model.flipCamera() }
             }
@@ -560,7 +675,7 @@ struct CameraScreen: View {
         .padding(.horizontal, Em.space2)
     }
 
-    private var portraitRollPreview: some View {
+    private func portraitRollPreview(size: CGFloat = 48) -> some View {
         Button { tab = .roll } label: {
             let c = model.frameCounter
             ZStack(alignment: .bottomTrailing) {
@@ -571,7 +686,7 @@ struct CameraScreen: View {
                         Em.surface
                     }
                 }
-                .frame(width: 48, height: 48)
+                .frame(width: size, height: size)
                 .clipShape(.rect(cornerRadius: Em.radiusMd))
                 .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
                 .overlay { if model.developing > 0 { ProgressView().tint(Em.ink) } }
@@ -589,47 +704,76 @@ struct CameraScreen: View {
     }
 
     /// Inner display folded horizontally (waist-level 6×6 when half-open, or tabletop):
-    /// Upper tilted screen holds the top utility bar, optical viewfinder, and quiet telemetry strip;
-    /// the crease is labelled with zero interactive controls; the lower stable surface holds the
-    /// unified control deck (EV/Film drawer, lens/film/EV row, shutter deck, and bottom tab pill).
+    /// Entire upper tilted screen is dedicated exclusively to the optical viewfinder (no shaking
+    /// taps up top); the fold strip shows passive camera telemetry; the stable lower base holds
+    /// all interactive controls (utility bar, EV/Film strip, shutter deck, and tab bar).
     private func stackedPages(division d: CGRect, size: CGSize) -> some View {
         VStack(spacing: 0) {
-            VStack(spacing: Em.space2) {
-                portraitTopBar
-                    .frame(maxWidth: 620)
-                viewfinder()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .bottom) { statusOverlay }
-                telemetryStrip
-                    .frame(maxWidth: 620)
-            }
-            .padding(.horizontal, Em.space4)
-            .padding(.vertical, Em.space2)
-            .frame(height: max(d.minY, 160))
+            viewfinder()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) { statusOverlay }
+                .padding(.horizontal, Em.space4)
+                .padding(.vertical, Em.space2)
+                .frame(height: max(d.minY, 160))
 
-            creaseLabel.frame(height: max(d.height, 28))
+            creaseLabel.frame(height: max(d.height, 26))
 
             VStack(spacing: Em.space3) {
-                Spacer(minLength: 0)
+                portraitTopBar(compact: true)
                 if let dial {
                     portraitDialDrawer(dial)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        .transition(.opacity)
                 } else {
                     portraitFilmDrawer
                         .transition(.opacity)
                 }
-                portraitSecondaryRow
-                portraitShutterRow
+                HStack(spacing: Em.space2) {
+                    wideSecondaryRow
+                    Button {
+                        let timers = [0, 3, 10]
+                        if let i = timers.firstIndex(of: model.selfTimer) {
+                            model.selfTimer = timers[(i + 1) % timers.count]
+                        } else {
+                            model.selfTimer = 3
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(model.selfTimer > 0 ? Em.onAmber : Em.amber)
+                            Text(model.selfTimer > 0 ? "\(model.selfTimer)s" : "Off")
+                                .font(Em.edge)
+                                .foregroundStyle(model.selfTimer > 0 ? Em.onAmber : Em.ink)
+                        }
+                        .padding(.horizontal, Em.space3)
+                        .frame(minHeight: 36)
+                        .background(model.selfTimer > 0 ? Em.amber : Em.surface, in: .capsule)
+                        .overlay(Capsule().strokeBorder(model.selfTimer > 0 ? Em.amber : Em.line, lineWidth: 1))
+                    }
+                    .buttonStyle(TactileScaleStyle())
+                    .accessibilityLabel("Self timer, \(model.selfTimer > 0 ? "\(model.selfTimer) seconds" : "off")")
+
+                    if model.subjectViewAvailable {
+                        EmCircleButton(
+                            symbol: "rectangle.portrait.on.rectangle.portrait",
+                            label: "Subject view on outer display",
+                            active: model.subjectView,
+                            size: 36,
+                            hitSize: 36
+                        ) {
+                            model.subjectView.toggle()
+                        }
+                    }
+                }
+                portraitShutterRow(compact: true)
                 EmTabBar(selection: $tab)
-                Spacer(minLength: 0)
             }
-            .frame(maxWidth: 540)
+            .frame(maxWidth: 560)
             .padding(.horizontal, Em.space4)
             .padding(.vertical, Em.space2)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .animation(.easeOut(duration: 0.22), value: dial)
-        .animation(.easeOut(duration: 0.22), value: showingFilmDrawer)
+        .animation(.easeOut(duration: 0.2), value: dial)
     }
 
     /// Inner display open like a book (vertical fold down the middle):
@@ -639,7 +783,7 @@ struct CameraScreen: View {
         let trailingWidth = max(size.width - d.maxX, 0)
         return HStack(spacing: 0) {
             VStack(spacing: Em.space2) {
-                portraitTopBar
+                portraitTopBar(compact: true)
                 viewfinder()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottom) { statusOverlay }
@@ -666,7 +810,7 @@ struct CameraScreen: View {
         let deckWidth = min(356, max(288, size.width * 0.36))
         return HStack(spacing: Em.space4) {
             VStack(spacing: Em.space2) {
-                portraitTopBar
+                portraitTopBar(compact: false)
                 viewfinder()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay(alignment: .bottom) { statusOverlay }
@@ -699,7 +843,7 @@ struct CameraScreen: View {
             }
 
             wideSecondaryRow
-            portraitShutterRow
+            portraitShutterRow(compact: false)
         }
         .padding(.horizontal, Em.space3)
         .padding(.vertical, Em.space3)
@@ -1181,17 +1325,21 @@ struct CameraScreen: View {
         }
     }
 
-    /// The fold, labelled with the hinge angle (and waist-level when it's half open).
+    /// The fold, styled as a passive camera top-plate LCD strip (live ISO, shutter speed, stock).
     private var creaseLabel: some View {
-        Text(model.waistLevel
-             ? "Waist-level · hinge \(Int((model.hingeAngle * 180 / .pi).rounded()))°"
-             : "Hinge \(Int((model.hingeAngle * 180 / .pi).rounded()))°")
-            .emEdge(model.waistLevel ? Em.amber : Em.inkMuted)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Em.surfaceLow)
-            .overlay(alignment: .top) { Em.line.frame(height: 1) }
-            .overlay(alignment: .bottom) { Em.line.frame(height: 1) }
-            .accessibilityHidden(true)
+        HStack(spacing: Em.space3) {
+            Text(model.waistLevel ? "6×6 · \(Int((model.hingeAngle * 180 / .pi).rounded()))°" : "HINGE \(Int((model.hingeAngle * 180 / .pi).rounded()))°")
+                .emEdge(Em.amber)
+            Text("ISO \(isoText) · SS \(shutterValueText)")
+                .emEdge(Em.inkMuted)
+            Text(model.stock?.shortName ?? "Film")
+                .emEdge(Em.ink)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Em.surfaceLow)
+        .overlay(alignment: .top) { Em.line.frame(height: 1) }
+        .overlay(alignment: .bottom) { Em.line.frame(height: 1) }
+        .accessibilityHidden(true)
     }
 }
 
