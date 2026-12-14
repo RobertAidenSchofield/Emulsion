@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// The Shelf (Emulsion design, page 2): every film, each tile a live preview of your own scene,
-/// grouped by feel. Tap loads the film (and closes the shelf); long-press adds it to the bag.
-/// Light theme when the system is in light mode.
+/// The Shelf: all 72 film stocks with live GPU (or still photo) previews, search + Apple
+/// Intelligence mood search, category filter chips, inline Load / + Bag controls, and film metrics.
 struct ShelfView: View {
     let catalogue: FilmCatalogue
     let bagIDs: [String]
@@ -13,7 +12,7 @@ struct ShelfView: View {
     var live: LiveTiles? = nil
     /// Shown as a tab (no Done button) rather than a sheet.
     var embedded = false
-    /// Long-press › "Add to bag in place of …": swap a film into the bag.
+    /// Add a film into the bag in place of an existing roll.
     var onAddToBag: ((Stock, String) -> Void)? = nil
     let onChoose: (Stock) -> Void
 
@@ -26,10 +25,11 @@ struct ShelfView: View {
     @State private var moodBusy = false
     @State private var moodError: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var matches: [Stock] {
         var q = query.trimmingCharacters(in: .whitespaces)
-        if mood?.query == q { q = "" }   // the mood section answers the query; the shelf stays whole below
+        if mood?.query == q { q = "" }
         return catalogue.stocks.filter {
             (group == nil || $0.group == group) && (!spectralOnly || $0.isSpectral)
                 && (q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) || $0.group.localizedCaseInsensitiveContains(q)
@@ -37,10 +37,15 @@ struct ShelfView: View {
         }
     }
 
-    /// Shelf order: by group. Tiles render (and their LUTs load) in this order.
     private var ordered: [Stock] {
         let hits = (mood?.ids ?? []).compactMap(catalogue.stock)
         return hits + catalogue.groups.flatMap { g in matches.filter { $0.group == g && !(mood?.ids.contains($0.id) ?? false) } }
+    }
+
+    private var gridColumns: [GridItem] {
+        horizontalSizeClass == .regular
+            ? [GridItem(.flexible(), spacing: Em.space3), GridItem(.flexible(), spacing: Em.space3)]
+            : [GridItem(.flexible())]
     }
 
     var body: some View {
@@ -53,23 +58,30 @@ struct ShelfView: View {
                     groupChips
                     engineNote
                     moodSection
+
                     ForEach(catalogue.groups, id: \.self) { g in
                         let stocks = matches.filter { $0.group == g }
                         if !stocks.isEmpty {
                             HStack(spacing: Em.space2) {
-                                Circle().fill(Em.groupDot(g)).frame(width: 10, height: 10)
-                                Text(g).font(Em.title)
+                                Circle().fill(Em.groupDot(g)).frame(width: 8, height: 8)
+                                Text(g).font(Em.headline)
+                                Spacer()
+                                Text("\(stocks.count)").emEdge(Em.inkMuted)
                             }
                             .padding(.top, Em.space2)
                             .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: Em.space2), GridItem(.flexible(), spacing: Em.space2)],
-                                      spacing: Em.space2) {
-                                ForEach(stocks) { tile($0) }
+
+                            LazyVGrid(columns: gridColumns, spacing: Em.space3) {
+                                ForEach(stocks) { card($0) }
                             }
                         }
                     }
+
                     if matches.isEmpty && mood?.query != query {
-                        Text("No films are named “\(query)”.").font(Em.callout).foregroundStyle(Em.inkMuted)
+                        Text("No films match “\(query)”.")
+                            .font(Em.callout)
+                            .foregroundStyle(Em.inkMuted)
+                            .padding(.top, Em.space4)
                     }
                 }
                 .padding(.horizontal, Em.space4)
@@ -83,46 +95,64 @@ struct ShelfView: View {
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            // As a tab there is nothing in the bar: give its height to the content.
             .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
         }
-        // Live while open; restarts when the filter changes so matching tiles render first.
         .task(id: "\(query)|\(group ?? "")|\(spectralOnly)|\(mood?.ids.joined() ?? "")") {
             if live == nil { await previews.run(ordered) }
         }
     }
 
-    /// One line: the title and the bag count. (The tagline lives in the search field's prompt.)
+    // MARK: Header & Search
+
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Shelf").font(Em.display)
+        HStack(alignment: .center, spacing: Em.space2) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Shelf").font(Em.display)
+                Text("\(catalogue.stocks.count) Film Stocks").emEdge(Em.inkMuted)
+            }
             Spacer()
-            Text("Bag \(bagIDs.count)/5").emEdge()
+            HStack(spacing: Em.space1) {
+                Image(systemName: "film")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Em.amber)
+                Text("BAG \(bagIDs.count)/5")
+                    .emEdge(Em.ink)
+            }
+            .padding(.horizontal, Em.space3)
+            .padding(.vertical, 6)
+            .background(Em.surface, in: .capsule)
+            .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
         }
         .padding(.top, embedded ? Em.space2 : 0)
     }
 
     private var searchField: some View {
         HStack(spacing: Em.space2) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Em.inkMuted)
-            TextField(FilmIntelligence.isAvailable ? "Search films, or describe a look" : "Search \(catalogue.stocks.count) films",
-                      text: $query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .onSubmit { findByMood() }
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Em.inkMuted)
+            TextField(
+                FilmIntelligence.isAvailable ? "Search films, or describe a look" : "Search \(catalogue.stocks.count) films",
+                text: $query
+            )
+            .font(Em.body)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            .onSubmit { findByMood() }
             if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Em.inkMuted) }
-                    .accessibilityLabel("Clear search")
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Em.inkMuted)
+                }
+                .accessibilityLabel("Clear search")
             }
         }
         .padding(.horizontal, Em.space4)
-        .frame(minHeight: Em.tapMin + 4)
-        .background(Em.surfaceRaised, in: .capsule)
-        .overlay(Capsule().strokeBorder(Em.lineStrong, lineWidth: 1))
+        .frame(minHeight: Em.tapMin)
+        .background(Em.surfaceLow, in: .capsule)
+        .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
     }
 
-    /// "Find films that feel like …": offered once the query reads like a description.
     @ViewBuilder private var moodRow: some View {
         let q = query.trimmingCharacters(in: .whitespaces)
         if FilmIntelligence.isAvailable, !q.isEmpty, mood?.query != q {
@@ -136,6 +166,7 @@ struct ShelfView: View {
                 .padding(.horizontal, Em.space4)
                 .frame(minHeight: Em.tapMin)
                 .background(Em.amberSoft, in: .capsule)
+                .overlay(Capsule().strokeBorder(Em.amber.opacity(0.45), lineWidth: 1))
             }
             .buttonStyle(.plain)
             .disabled(moodBusy)
@@ -148,13 +179,12 @@ struct ShelfView: View {
             let stocks = mood.ids.compactMap(catalogue.stock)
             HStack(spacing: Em.space2) {
                 Image(systemName: "sparkles").foregroundStyle(Em.amber)
-                Text("Feels like “\(mood.query)”").font(Em.title).lineLimit(1)
+                Text("Feels like “\(mood.query)”").font(Em.headline).lineLimit(1)
             }
             .padding(.top, Em.space2)
             .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Em.space2), GridItem(.flexible(), spacing: Em.space2)],
-                      spacing: Em.space2) {
-                ForEach(stocks) { tile($0) }
+            LazyVGrid(columns: gridColumns, spacing: Em.space3) {
+                ForEach(stocks) { card($0) }
             }
         }
     }
@@ -175,102 +205,155 @@ struct ShelfView: View {
         }
     }
 
+    // MARK: Filter Chips
+
     private var groupChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Em.space2) {
-                chip("All", dot: Em.inkMuted, on: group == nil && !spectralOnly) { group = nil; spectralOnly = false }
-                Button { spectralOnly.toggle() } label: {
-                    HStack(spacing: Em.space2) {
-                        Image(systemName: "rainbow").symbolRenderingMode(.multicolor).font(.system(size: 12, weight: .bold))
-                        Text("Spectral").font(Em.label)
-                    }
-                    .padding(.horizontal, Em.space4)
-                    .frame(minHeight: Em.tapMin)
-                    .foregroundStyle(spectralOnly ? Em.amberInk : Em.ink)
-                    .background(spectralOnly ? Em.amberSoft : Em.surface, in: .capsule)
-                    .overlay(Capsule().strokeBorder(spectralOnly ? Em.amber : Em.lineStrong, lineWidth: 1))
+                filterChip("All", on: group == nil && !spectralOnly) {
+                    group = nil; spectralOnly = false
                 }
-                .buttonStyle(.plain)
+                Button { spectralOnly.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "rainbow").symbolRenderingMode(.multicolor).font(.system(size: 11, weight: .bold))
+                        Text("Spectral").font(Em.labelSm.weight(.semibold))
+                    }
+                    .padding(.horizontal, Em.space3)
+                    .frame(minHeight: 34)
+                    .foregroundStyle(spectralOnly ? Em.onAmber : Em.ink)
+                    .background(spectralOnly ? Em.amber : Em.surface, in: .capsule)
+                    .overlay(Capsule().strokeBorder(spectralOnly ? Em.amber : Em.line, lineWidth: 1))
+                }
+                .buttonStyle(TactileScaleStyle())
                 .accessibilityLabel("Spectral films only")
                 .accessibilityAddTraits(spectralOnly ? .isSelected : [])
+
                 ForEach(catalogue.groups, id: \.self) { g in
-                    chip(g, dot: Em.groupDot(g), on: group == g) { group = group == g ? nil : g }
+                    filterChip(g, on: group == g) { group = group == g ? nil : g }
                 }
             }
         }
         .scrollClipDisabled()
     }
 
-    /// What the Spectral label means; shown while the shelf is filtered to those films.
+    private func filterChip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Em.labelSm.weight(.semibold))
+                .padding(.horizontal, Em.space3)
+                .frame(minHeight: 34)
+                .foregroundStyle(on ? Em.onAmber : Em.ink)
+                .background(on ? Em.amber : Em.surface, in: .capsule)
+                .overlay(Capsule().strokeBorder(on ? Em.amber : Em.line, lineWidth: 1))
+        }
+        .buttonStyle(TactileScaleStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     @ViewBuilder private var engineNote: some View {
         if spectralOnly {
             let count = catalogue.stocks.filter(\.isSpectral).count
-            Text("\(count) films run the spectral engine: a full simulation of the negative and its print, with real grain, halation and couplers. The other \(catalogue.stocks.count - count) use a colour profile, with grain and halation approximated.")
-                .font(Em.callout).foregroundStyle(Em.inkMuted)
+            Text("\(count) films run the full physical spectral engine with real grain, halation, and DIR couplers. The other \(catalogue.stocks.count - count) use calibrated ACEScct colour profiles.")
+                .font(Em.callout)
+                .foregroundStyle(Em.inkMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func chip(_ title: String, dot: Color, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: Em.space2) {
-                Circle().fill(dot).frame(width: 8, height: 8)
-                Text(title).font(Em.label)
-            }
-            .padding(.horizontal, Em.space4)
-            .frame(minHeight: Em.tapMin)
-            .foregroundStyle(on ? Em.amberInk : Em.ink)
-            .background(on ? Em.amberSoft : Em.surface, in: .capsule)
-            .overlay(Capsule().strokeBorder(on ? Em.amber : Em.lineStrong, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
+    // MARK: Stock Card
 
-    private func tile(_ stock: Stock) -> some View {
+    private func card(_ stock: Stock) -> some View {
         let loaded = stock.id == current
         let inBag = bagIDs.contains(stock.id)
-        return Button { onChoose(stock) } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                ZStack(alignment: .topTrailing) {
+
+        return VStack(alignment: .leading, spacing: 0) {
+            // Live / preview banner
+            Button { onChoose(stock) } label: {
+                ZStack {
                     Group {
                         if let live {
                             LiveTile(hub: live, stock: stock)
                         } else if let image = previews.images[stock.id] {
                             Image(decorative: image, scale: 1).resizable().scaledToFill()
                         } else {
-                            Em.surfaceRaised
+                            Em.surfaceLowest
                         }
                     }
-                    .frame(height: 120)
+                    .frame(height: 132)
                     .frame(maxWidth: .infinity)
                     .clipped()
-                    .overlay(alignment: .bottomLeading) {
-                        if stock.isSpectral { SpectralMark().padding(Em.space2) }
-                    }
 
-                    HStack(spacing: Em.space1) {
-                        if stock.isApproximate { badge("Approx", fill: Em.scrim, text: .white) }
-                        if loaded { badge("Loaded", fill: Em.amber, text: Em.onAmber) }
-                        else if inBag { badge("In bag", fill: Em.scrim, text: .white) }
+                    // Top-left format / ISO badge & spectral mark
+                    VStack {
+                        HStack(spacing: Em.space1) {
+                            Text(stockBadgeCode(stock))
+                                .emEdge(Em.shutterWhite)
+                                .padding(.horizontal, Em.space2)
+                                .padding(.vertical, 3)
+                                .background(Em.surfaceLowest.opacity(0.85), in: .rect(cornerRadius: Em.radiusSm))
+                            if stock.isSpectral {
+                                SpectralMark()
+                            }
+                            Spacer()
+                            if loaded {
+                                statusPill("Loaded", filled: true)
+                            } else if inBag {
+                                statusPill("In Bag", filled: false)
+                            } else if stock.isApproximate {
+                                statusPill("Approx", filled: false)
+                            }
+                        }
+                        Spacer()
                     }
                     .padding(Em.space2)
                 }
-                VStack(alignment: .leading, spacing: Em.space1) {
-                    Text(stock.shortName).font(Em.headline).lineLimit(1)
-                    Text(stock.tagline ?? stock.subtitle)
-                        .font(Em.callout).foregroundStyle(Em.inkMuted)
-                        .lineLimit(2, reservesSpace: true)
-                    if let s = stock.scales { scales(s).padding(.top, Em.space1) }
-                }
-                .padding(Em.space3)
             }
-            .background(Em.surface)
-            .clipShape(.rect(cornerRadius: Em.radiusMd))
-            .overlay(RoundedRectangle(cornerRadius: Em.radiusMd)
-                .strokeBorder(loaded ? Em.amber : Em.line, lineWidth: loaded ? 2 : 1))
+            .buttonStyle(.plain)
+
+            // Card details + inline action
+            VStack(alignment: .leading, spacing: Em.space2) {
+                HStack(alignment: .top, spacing: Em.space2) {
+                    Button { onChoose(stock) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(stock.shortName)
+                                .font(Em.headline)
+                                .foregroundStyle(Em.ink)
+                                .lineLimit(1)
+                            Text(stock.tagline ?? stock.subtitle)
+                                .font(Em.body)
+                                .foregroundStyle(Em.inkMuted)
+                                .lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain)
+
+                    actionControl(for: stock, loaded: loaded, inBag: inBag)
+                }
+
+                // Bottom metrics row
+                if let s = stock.scales {
+                    Em.line.opacity(0.5).frame(height: 1)
+                    HStack(spacing: Em.space4) {
+                        if stock.channel == "bw" {
+                            Text("Mono B&W").emEdge(Em.inkMuted)
+                        } else {
+                            Text("Warmth \(s.warmth)/3").emEdge(Em.inkMuted)
+                        }
+                        Text("Contrast \(s.contrast)/3").emEdge(Em.inkMuted)
+                        Text("Grain \(s.grain)/3").emEdge(Em.inkMuted)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .padding(Em.space3)
         }
-        .buttonStyle(.plain)
+        .background(Em.surface)
+        .clipShape(.rect(cornerRadius: Em.radiusLg))
+        .overlay(
+            RoundedRectangle(cornerRadius: Em.radiusLg)
+                .strokeBorder(loaded ? Em.amber : Em.line, lineWidth: loaded ? 1.5 : 1)
+        )
         .contextMenu {
             if let onAddToBag, !inBag {
                 Section("Add to bag in place of") {
@@ -281,37 +364,59 @@ struct ShelfView: View {
             }
             Button("Load \(stock.name)", systemImage: "camera") { onChoose(stock) }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(stock.name). \(stock.tagline ?? stock.subtitle)")
-        .accessibilityValue([loaded ? "Loaded" : (inBag ? "In bag" : nil), stock.isApproximate ? "approximate profile" : nil,
-                             stock.isSpectral ? "spectral engine" : nil,
-                             stock.scales.map { "warmth \($0.warmth) of 3, contrast \($0.contrast) of 3, grain \($0.grain) of 3" }]
-            .compactMap { $0 }.joined(separator: ", "))
-        .accessibilityHint("Load \(stock.name)")
     }
 
-    private func badge(_ text: String, fill: Color, text color: Color) -> some View {
-        Text(text).emEdge(color).padding(.horizontal, Em.space2).padding(.vertical, 4).background(fill, in: .capsule)
-    }
-
-    /// "W ●●● C ●○○ G ●●○"
-    private func scales(_ s: Stock.Scales) -> some View {
-        HStack(spacing: Em.space3) {
-            scale("W", s.warmth)
-            scale("C", s.contrast)
-            scale("G", s.grain)
-        }
-    }
-
-    private func scale(_ letter: String, _ n: Int) -> some View {
-        HStack(spacing: 3) {
-            Text(letter).font(Em.edge).foregroundStyle(Em.inkMuted)
-            ForEach(0..<3, id: \.self) { i in
-                Circle()
-                    .fill(i < n ? Em.ink.opacity(0.75) : Color.clear)
-                    .overlay(Circle().strokeBorder(Em.ink.opacity(0.75), lineWidth: 1))
-                    .frame(width: 7, height: 7)
+    @ViewBuilder
+    private func actionControl(for stock: Stock, loaded: Bool, inBag: Bool) -> some View {
+        if loaded {
+            Text("Active")
+                .font(Em.labelSm.weight(.semibold))
+                .foregroundStyle(Em.amber)
+                .padding(.horizontal, Em.space3)
+                .frame(minHeight: 32)
+                .background(Em.surfaceHighest, in: .capsule)
+        } else if inBag || onAddToBag == nil {
+            Button("Load") { onChoose(stock) }
+                .font(Em.labelSm.weight(.semibold))
+                .foregroundStyle(Em.ink)
+                .padding(.horizontal, Em.space3)
+                .frame(minHeight: 32)
+                .background(Em.surfaceRaised, in: .capsule)
+                .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
+                .buttonStyle(TactileScaleStyle())
+        } else if let onAddToBag {
+            Menu {
+                Button("Load now", systemImage: "camera") { onChoose(stock) }
+                Section("Swap into bag for") {
+                    ForEach(bagIDs, id: \.self) { id in
+                        Button(catalogue.stock(id)?.shortName ?? id) { onAddToBag(stock, id) }
+                    }
+                }
+            } label: {
+                Text("+ Bag")
+                    .font(Em.labelSm.weight(.semibold))
+                    .foregroundStyle(Em.ink)
+                    .padding(.horizontal, Em.space3)
+                    .frame(minHeight: 32)
+                    .background(Em.surfaceRaised, in: .capsule)
+                    .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
             }
         }
+    }
+
+    private func statusPill(_ text: String, filled: Bool) -> some View {
+        Text(text)
+            .emEdge(filled ? Em.onAmber : Em.ink)
+            .padding(.horizontal, Em.space2)
+            .padding(.vertical, 4)
+            .background(filled ? Em.amber : Em.surfaceHighest, in: .capsule)
+    }
+
+    private func stockBadgeCode(_ stock: Stock) -> String {
+        if let digits = stock.name.split(separator: " ").first(where: { $0.first?.isNumber == true }) {
+            return "ISO \(digits)"
+        }
+        if stock.channel == "bw" { return "B&W" }
+        return stock.scanFilm ? "SLIDE" : "35MM"
     }
 }

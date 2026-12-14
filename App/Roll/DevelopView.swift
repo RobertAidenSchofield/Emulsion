@@ -1,7 +1,9 @@
+import ImageIO
 import Metal
 import Observation
 import Photos
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Develop (Emulsion design, page 4): re-develop one frame. Export is the screen's one primary
 /// action. Films, the four ink sliders and the Lab are all inline, so the photo is never covered:
@@ -15,9 +17,39 @@ struct DevelopView: View {
     @State private var edit: DevelopModel?
     @State private var tiles: ShelfPreviews?
     @State private var showingShelf = false
+    @State private var showingExport = false
     @State private var bookDefaulted = false
+    @State private var activeLightParam: LightParam = .exposure
+    @State private var activeColourParam: ColourParam = .warmth
     /// Whether a slider is being dragged: Reset waits until the finger lifts.
     @State private var sliders = SliderActivity()
+    @Environment(\.dismiss) private var dismiss
+
+    enum LightParam: String, CaseIterable {
+        case exposure = "Exposure", highlights = "Highlights", shadows = "Shadows", contrast = "Contrast", whites = "Whites", blacks = "Blacks"
+        var symbol: String {
+            switch self {
+            case .exposure: "plusminus"
+            case .highlights: "sun.max"
+            case .shadows: "circle.lefthalf.filled"
+            case .contrast: "circle.righthalf.filled"
+            case .whites: "sun.max.fill"
+            case .blacks: "moon.fill"
+            }
+        }
+    }
+
+    enum ColourParam: String, CaseIterable {
+        case warmth = "Warmth", tint = "Tint", saturation = "Saturation", vibrance = "Vibrance"
+        var symbol: String {
+            switch self {
+            case .warmth: "thermometer.medium"
+            case .tint: "drop"
+            case .saturation: "paintpalette"
+            case .vibrance: "sparkles"
+            }
+        }
+    }
 
     var body: some View {
         Group {
@@ -136,12 +168,44 @@ struct DevelopView: View {
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(edit.recipe.frame.map { String(format: "Frame %02d", $0) } ?? (shot.isImported ? "Library" : "Develop")).emEdge()
-                    if let title = edit.title { Text(title).font(Em.callout).lineLimit(1) }
+                VStack(spacing: 1) {
+                    Text(edit.recipe.frame.map { String(format: "Frame %02d", $0) } ?? (shot.isImported ? "Library" : "Develop"))
+                        .emEdge(Em.ink)
+                    Text(edit.stock?.shortName ?? "Film")
+                        .emEdge(Em.amber)
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) { exportMenu(edit) }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    if edit.isChanged(edit.tool) {
+                        edit.reset(edit.tool)
+                    } else if edit.isDirty {
+                        edit.revert()
+                    }
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(edit.isDirty ? Em.ink : Em.inkMuted)
+                }
+                .disabled(!edit.isDirty && !edit.isChanged(edit.tool))
+                .accessibilityLabel("Reset edits")
+
+                Button { showingExport = true } label: {
+                    Group {
+                        if edit.isSaving { ProgressView().tint(Em.onAmber) } else { Text("Save") }
+                    }
+                    .font(Em.label)
+                    .foregroundStyle(Em.onAmber)
+                    .padding(.horizontal, Em.space4)
+                    .frame(minHeight: 34)
+                    .background(Em.amber, in: .capsule)
+                }
+                .buttonStyle(TactileScaleStyle())
+                .accessibilityLabel("Save and export")
+            }
+        }
+        .sheet(isPresented: $showingExport) {
+            ExportSheet(edit: edit)
         }
         .sheet(isPresented: $showingShelf) {
             if let tiles {
@@ -152,28 +216,6 @@ struct DevelopView: View {
                 }
             }
         }
-    }
-
-    private func exportMenu(_ edit: DevelopModel) -> some View {
-        Menu {
-            Button("Save to Photos", systemImage: "photo.on.rectangle") { Task { await edit.saveToPhotos() } }
-            if edit.isDirty {
-                Button("Save here", systemImage: "checkmark") { Task { await edit.save() } }
-                Button("Revert", systemImage: "arrow.uturn.backward") { edit.revert() }
-            } else if shot.isDeveloped {
-                ShareLink("Share…", item: shot.jpeg)
-            }
-        } label: {
-            Group {
-                if edit.isSaving { ProgressView().tint(Em.onAmber) } else { Text("Export") }
-            }
-            .font(Em.headline)
-            .foregroundStyle(Em.onAmber)
-            .padding(.horizontal, Em.space4)
-            .frame(minHeight: 36)
-            .background(Em.amber, in: .capsule)
-        }
-        .accessibilityLabel("Export")
     }
 
     // MARK: Photo
@@ -327,35 +369,53 @@ struct DevelopView: View {
 
     // MARK: Tools
 
-    /// All six tools in one row, each an icon over its name; a dot marks the ones changed.
+    /// Mode switcher pill matching the Photo Editor redesign: icons + labels in a dark pill with amber underline.
     private func toolBar(_ edit: DevelopModel) -> some View {
-        HStack(spacing: 2) {
-            ForEach(EditTool.allCases, id: \.self) { tool in
-                let on = edit.tool == tool
-                Button { withAnimation(.easeOut(duration: 0.15)) { edit.tool = tool } } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tool.symbol).font(.system(size: 16, weight: .semibold))
-                            .frame(height: 20)
-                        Text(tool.rawValue).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(on ? Em.onAmber : Em.ink)
-                    .background(on ? Em.amber : .clear, in: .rect(cornerRadius: Em.radiusSm))
-                    .overlay(alignment: .topTrailing) {
-                        if edit.isChanged(tool) {
-                            Circle().fill(on ? Em.onAmber : Em.amber).frame(width: 5, height: 5).padding(6)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Em.space1) {
+                ForEach(EditTool.allCases, id: \.self) { tool in
+                    let on = edit.tool == tool
+                    Button { withAnimation(.easeOut(duration: 0.14)) { edit.tool = tool } } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tool.symbol)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(on ? Em.amber : Em.inkMuted)
+                            Text(tool.rawValue)
+                                .font(Em.labelSm.weight(.semibold))
+                                .foregroundStyle(on ? Em.ink : Em.inkMuted)
+                                .lineLimit(1)
                         }
+                        .padding(.horizontal, Em.space3)
+                        .frame(minHeight: 34)
+                        .background {
+                            if on {
+                                Capsule()
+                                    .fill(Em.surfaceHighest)
+                                    .overlay(alignment: .bottom) {
+                                        Capsule()
+                                            .fill(Em.amber)
+                                            .frame(height: 2)
+                                            .padding(.horizontal, 10)
+                                    }
+                            }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if edit.isChanged(tool) {
+                                Circle().fill(Em.amber).frame(width: 5, height: 5).padding(4)
+                            }
+                        }
+                        .contentShape(.capsule)
                     }
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(tool.rawValue)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityValue(edit.isChanged(tool) ? "Changed" : "")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tool.rawValue)
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityValue(edit.isChanged(tool) ? "Changed" : "")
             }
+            .padding(Em.space1)
         }
-        .padding(3)
-        .background(Em.surfaceRaised, in: .rect(cornerRadius: Em.radiusSm + 3))
+        .background(Em.surfaceLow, in: .capsule)
+        .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -389,61 +449,206 @@ struct DevelopView: View {
     }
 
     private func cropControls(_ edit: DevelopModel) -> some View {
-        VStack(alignment: .leading, spacing: Em.space4) {
+        VStack(alignment: .leading, spacing: Em.space3) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Em.space2) {
+                HStack(spacing: Em.space1) {
                     ForEach(CropAspect.allCases, id: \.self) { aspect in
                         let on = edit.cropAspectChoice == aspect
                         Button(aspect.label) { edit.setAspect(aspect) }
-                            .font(Em.label)
+                            .font(Em.edge)
                             .padding(.horizontal, Em.space3)
-                            .frame(minHeight: 36)
-                            .foregroundStyle(on ? Em.amberInk : Em.ink)
-                            .background(on ? Em.amberSoft : Em.surfaceRaised, in: .capsule)
-                            .overlay(Capsule().strokeBorder(on ? Em.amber : .clear, lineWidth: 1))
+                            .frame(minHeight: 32)
+                            .foregroundStyle(on ? Em.onAmber : Em.ink)
+                            .background(on ? Em.amber : Em.surface, in: .capsule)
+                            .overlay(Capsule().strokeBorder(on ? Em.amber : Em.line, lineWidth: 1))
                             .disabled(!edit.previewIsUncropped)
                             .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
             }
             .scrollClipDisabled()
-            LookSlider("Straighten", value: edit.recipe.edit.straighten, range: -45...45, step: 0.5, format: "%+.1f°",
-                       neutral: 0) { v in edit.setEdit { $0.straighten = v } }
+
             HStack(spacing: Em.space3) {
-                Button { edit.rotate() } label: { Label("Rotate", systemImage: "rotate.right") }
-                    .buttonStyle(EmButtonStyle(kind: .standard))
-                Button { edit.flip() } label: { Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
-                    .buttonStyle(EmButtonStyle(kind: .standard))
+                Text("LEVEL").emEdge(Em.inkMuted)
+                Slider(
+                    value: Binding(
+                        get: { edit.recipe.edit.straighten },
+                        set: { v in edit.setEdit { $0.straighten = v } }
+                    ),
+                    in: -45...45,
+                    step: 0.5
+                )
+                .tint(Em.amber)
+                Text(String(format: "%.0f°", edit.recipe.edit.straighten))
+                    .emEdge(Em.amber)
+                    .frame(minWidth: 32, alignment: .trailing)
+
+                Button { edit.rotate() } label: {
+                    Image(systemName: "rotate.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Em.ink)
+                        .frame(width: 32, height: 32)
+                        .background(Em.surfaceRaised, in: .circle)
+                }
+                .buttonStyle(TactileScaleStyle())
+                .accessibilityLabel("Rotate 90 degrees")
+
+                Button { edit.flip() } label: {
+                    Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Em.ink)
+                        .frame(width: 32, height: 32)
+                        .background(Em.surfaceRaised, in: .circle)
+                }
+                .buttonStyle(TactileScaleStyle())
+                .accessibilityLabel("Flip horizontal")
             }
-            Text("Drag the corners to crop, or inside the frame to move it.")
-                .font(Em.callout).foregroundStyle(Em.inkMuted)
+            .padding(.horizontal, Em.space3)
+            .padding(.vertical, Em.space2)
+            .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+            .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
         }
     }
 
     private func lightControls(_ edit: DevelopModel, columns: Int) -> some View {
-        sliderGrid(columns: columns) {
-            LookSlider("Exposure", value: edit.recipe.exposureEV, range: -2...2, step: 0.1, format: "%+.1f EV",
-                       neutral: 0) { edit.setExposure($0) }
-            editSlider("Contrast", edit, \.contrast)
-            editSlider("Highlights", edit, \.highlights)
-            editSlider("Shadows", edit, \.shadows)
-            editSlider("Whites", edit, \.whites)
-            editSlider("Blacks", edit, \.blacks)
+        VStack(spacing: Em.space3) {
+            focusedSliderCard(
+                title: activeLightParam.rawValue,
+                formattedValue: lightFormattedValue(activeLightParam, edit: edit),
+                binding: lightBinding(activeLightParam, edit: edit),
+                range: activeLightParam == .exposure ? -2...2 : -100...100,
+                step: activeLightParam == .exposure ? 0.1 : 1
+            )
+
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: Em.space1), count: columns == 1 ? 3 : 6),
+                spacing: Em.space1
+            ) {
+                ForEach(LightParam.allCases, id: \.self) { param in
+                    let on = activeLightParam == param
+                    Button {
+                        withAnimation(.easeOut(duration: 0.12)) { activeLightParam = param }
+                    } label: {
+                        VStack(spacing: Em.space1) {
+                            Image(systemName: param.symbol)
+                                .font(.system(size: 15, weight: .medium))
+                            Text(param.rawValue)
+                                .font(Em.labelSm)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(on ? Em.onAmber : Em.inkMuted)
+                        .background(on ? Em.amber : Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+                        .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(on ? Em.amber : Em.line, lineWidth: 1))
+                    }
+                    .buttonStyle(TactileScaleStyle())
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func lightFormattedValue(_ param: LightParam, edit: DevelopModel) -> String {
+        switch param {
+        case .exposure: String(format: "%+.1f", edit.recipe.exposureEV)
+        case .highlights: String(format: "%+.0f", edit.recipe.edit.highlights * 100)
+        case .shadows: String(format: "%+.0f", edit.recipe.edit.shadows * 100)
+        case .contrast: String(format: "%+.0f", edit.recipe.edit.contrast * 100)
+        case .whites: String(format: "%+.0f", edit.recipe.edit.whites * 100)
+        case .blacks: String(format: "%+.0f", edit.recipe.edit.blacks * 100)
+        }
+    }
+
+    private func lightBinding(_ param: LightParam, edit: DevelopModel) -> Binding<Double> {
+        switch param {
+        case .exposure: Binding(get: { edit.recipe.exposureEV }, set: { edit.setExposure($0) })
+        case .highlights: Binding(get: { edit.recipe.edit.highlights * 100 }, set: { v in edit.setEdit { $0.highlights = v / 100 } })
+        case .shadows: Binding(get: { edit.recipe.edit.shadows * 100 }, set: { v in edit.setEdit { $0.shadows = v / 100 } })
+        case .contrast: Binding(get: { edit.recipe.edit.contrast * 100 }, set: { v in edit.setEdit { $0.contrast = v / 100 } })
+        case .whites: Binding(get: { edit.recipe.edit.whites * 100 }, set: { v in edit.setEdit { $0.whites = v / 100 } })
+        case .blacks: Binding(get: { edit.recipe.edit.blacks * 100 }, set: { v in edit.setEdit { $0.blacks = v / 100 } })
         }
     }
 
     private func colourControls(_ edit: DevelopModel, columns: Int) -> some View {
-        VStack(alignment: .leading, spacing: Em.space6) {
-            sliderGrid(columns: columns) {
-                // Warmth is the RAW white balance (before the film); tint shifts the print.
-                LookSlider("Warmth", value: edit.recipe.warmth * 100, range: -100...100, step: 1, format: "%+.0f",
-                           neutral: 0, onChange: edit.update { $0.warmth = $1 / 100 })
-                editSlider("Tint", edit, \.tint)
-                editSlider("Vibrance", edit, \.vibrance)
-                editSlider("Saturation", edit, \.saturation)
+        VStack(alignment: .leading, spacing: Em.space4) {
+            focusedSliderCard(
+                title: activeColourParam.rawValue,
+                formattedValue: colourFormattedValue(activeColourParam, edit: edit),
+                binding: colourBinding(activeColourParam, edit: edit),
+                range: -100...100,
+                step: 1
+            )
+
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: Em.space1), count: 4),
+                spacing: Em.space1
+            ) {
+                ForEach(ColourParam.allCases, id: \.self) { param in
+                    let on = activeColourParam == param
+                    Button {
+                        withAnimation(.easeOut(duration: 0.12)) { activeColourParam = param }
+                    } label: {
+                        VStack(spacing: Em.space1) {
+                            Image(systemName: param.symbol)
+                                .font(.system(size: 15, weight: .medium))
+                            Text(param.rawValue)
+                                .font(Em.labelSm)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .foregroundStyle(on ? Em.onAmber : Em.inkMuted)
+                        .background(on ? Em.amber : Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+                        .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(on ? Em.amber : Em.line, lineWidth: 1))
+                    }
+                    .buttonStyle(TactileScaleStyle())
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
             }
+
             MixerControls(edit: edit, columns: columns)
         }
+    }
+
+    private func colourFormattedValue(_ param: ColourParam, edit: DevelopModel) -> String {
+        switch param {
+        case .warmth: String(format: "%+.0f", edit.recipe.warmth * 100)
+        case .tint: String(format: "%+.0f", edit.recipe.edit.tint * 100)
+        case .saturation: String(format: "%+.0f", edit.recipe.edit.saturation * 100)
+        case .vibrance: String(format: "%+.0f", edit.recipe.edit.vibrance * 100)
+        }
+    }
+
+    private func colourBinding(_ param: ColourParam, edit: DevelopModel) -> Binding<Double> {
+        switch param {
+        case .warmth: Binding(get: { edit.recipe.warmth * 100 }, set: { v in edit.update { $0.warmth = $1 / 100 }(v) })
+        case .tint: Binding(get: { edit.recipe.edit.tint * 100 }, set: { v in edit.setEdit { $0.tint = v / 100 } })
+        case .saturation: Binding(get: { edit.recipe.edit.saturation * 100 }, set: { v in edit.setEdit { $0.saturation = v / 100 } })
+        case .vibrance: Binding(get: { edit.recipe.edit.vibrance * 100 }, set: { v in edit.setEdit { $0.vibrance = v / 100 } })
+        }
+    }
+
+    private func focusedSliderCard(
+        title: String,
+        formattedValue: String,
+        binding: Binding<Double>,
+        range: ClosedRange<Double>,
+        step: Double
+    ) -> some View {
+        VStack(spacing: Em.space2) {
+            HStack {
+                Text(title).emEdge(Em.inkMuted)
+                Spacer()
+                Text(formattedValue).font(Em.readout).foregroundStyle(Em.amber)
+            }
+            Slider(value: binding, in: range, step: step)
+                .tint(Em.amber)
+        }
+        .padding(Em.space3)
+        .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+        .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
     }
 
     private func effectsControls(_ edit: DevelopModel, columns: Int) -> some View {
@@ -502,17 +707,29 @@ private struct DevelopPhoto: View {
                         if zoom > 1.01 {
                             Text(String(format: "%.1f×", zoom)).font(Em.readout)
                                 .padding(.horizontal, Em.space3).padding(.vertical, 6)
-                                .background(Em.scrim, in: .capsule)
+                                .background(Em.surfaceLowest.opacity(0.85), in: .capsule)
+                                .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
                                 .padding(Em.space2)
                         } else if compare {
-                            Text(edit.isComparing ? "No film" : "Hold to compare")
-                                .font(Em.label)
+                            Button {
+                                edit.setComparing(!edit.isComparing)
+                            } label: {
+                                HStack(spacing: Em.space1) {
+                                    Image(systemName: "rectangle.split.2x1")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(Em.amber)
+                                    Text(edit.isComparing ? "Edited" : "Original")
+                                        .font(Em.labelSm.weight(.semibold))
+                                        .foregroundStyle(Em.ink)
+                                }
                                 .padding(.horizontal, Em.space3).padding(.vertical, 6)
-                                .background(Em.scrim, in: .capsule)
-                                .padding(Em.space2)
+                                .background(Em.surfaceLowest.opacity(0.85), in: .capsule)
+                                .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .padding(Em.space2)
                         }
                     }
-                    .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -995,6 +1212,83 @@ final class DevelopModel {
         }
     }
 
+    struct ExportOutput: Sendable {
+        let url: URL
+        let width: Int
+        let height: Int
+        let byteCount: Int
+        let utTypeIdentifier: String
+    }
+
+    /// True if the underlying negative is a DNG RAW file.
+    var hasDNG: Bool { shot.dng.pathExtension.lowercased() == "dng" }
+
+    /// Concise recipe summary written into TIFF/EXIF/IPTC metadata when enabled.
+    var recipeSummaryText: String {
+        var parts: [String] = []
+        if abs(recipe.exposureEV) >= 0.05 { parts.append(String(format: "EV %+.1f", recipe.exposureEV)) }
+        if abs(recipe.warmth) >= 0.01 { parts.append(String(format: "Warmth %+.0f", recipe.warmth * 100)) }
+        if abs(recipe.look.grain - 1.0) >= 0.02 { parts.append(String(format: "Grain %.2f×", recipe.look.grain)) }
+        if abs(recipe.look.halation - 1.0) >= 0.02 { parts.append(String(format: "Halation %.2f×", recipe.look.halation)) }
+        if parts.isEmpty { parts.append(isSpectral ? "Spectral" : "LUT") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Full export pipeline: renders genuine 16-bit Display P3 TIFF or JPEG straight from the GPU
+    /// film pipeline at the requested resolution with optional EXIF/film-recipe metadata, or hands
+    /// back the original negative file when exporting RAW.
+    func exportFile(
+        format: ExportImageFormat?,
+        maxLongEdge: CGFloat?,
+        includeMetadata: Bool
+    ) async -> ExportOutput? {
+        guard let format else {
+            let url = shot.dng
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            let utType = UTType(filenameExtension: url.pathExtension)?.identifier ?? "com.adobe.raw-image"
+            var w = preview?.width ?? 0, h = preview?.height ?? 0
+            if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+                if let pw = props[kCGImagePropertyPixelWidth] as? Int { w = pw }
+                if let ph = props[kCGImagePropertyPixelHeight] as? Int { h = ph }
+            }
+            return ExportOutput(url: url, width: w, height: h, byteCount: size, utTypeIdentifier: utType)
+        }
+        guard let stock else { return nil }
+        let meta: ExportMetadata? = includeMetadata
+            ? ExportMetadata(
+                stockName: stock.name,
+                recipeSummary: recipeSummaryText,
+                capturedAt: recipe.capturedAt,
+                sourceURL: shot.dng
+            )
+            : nil
+        do {
+            let rendered = try await developer.export(
+                shot.source,
+                stock: stock,
+                settings: recipe.settings(grainSeed: grainSeed),
+                format: format,
+                maxLongEdge: maxLongEdge,
+                metadata: meta
+            )
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(shot.id)_\(format.rawValue)_\(Int(Date.now.timeIntervalSince1970))")
+                .appendingPathExtension(rendered.fileExtension)
+            try rendered.data.write(to: url, options: .atomic)
+            return ExportOutput(
+                url: url,
+                width: rendered.width,
+                height: rendered.height,
+                byteCount: rendered.data.count,
+                utTypeIdentifier: rendered.utTypeIdentifier
+            )
+        } catch {
+            message = "Export failed: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
     func setComparing(_ on: Bool) {
         isComparing = on
         guard on, neutral == nil else { return }
@@ -1017,14 +1311,19 @@ enum PhotoLibrary {
         var errorDescription: String? { "Photos access is off. Allow adding photos in Settings › Emulsion." }
     }
 
-    /// Adds the JPEG as a new photo dated when it was shot.
-    static func add(jpeg: URL, capturedAt: Date) async throws {
+    /// Adds a JPEG, 16-bit TIFF, or DNG RAW file as a new photo dated when it was shot.
+    static func add(jpeg: URL, capturedAt: Date, uniformTypeIdentifier: String? = nil) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { throw Failure.denied }
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             request.creationDate = capturedAt
-            request.addResource(with: .photo, fileURL: jpeg, options: nil)
+            let options = PHAssetResourceCreationOptions()
+            if let uniformTypeIdentifier {
+                options.uniformTypeIdentifier = uniformTypeIdentifier
+            }
+            options.originalFilename = jpeg.lastPathComponent
+            request.addResource(with: .photo, fileURL: jpeg, options: options)
         }
     }
 }

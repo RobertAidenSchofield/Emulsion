@@ -56,8 +56,8 @@ struct CameraScreen: View {
     @Binding var tab: EmTab
     @State private var lastThumbnail: CGImage?
     @State private var showingDebug = false
-    /// Height of the single-display controls, to know how far they overlap the viewfinder.
-    @State private var controlsHeight: CGFloat = 0
+    @State private var showingSettings = false
+    @State private var showingFilmDrawer = false
     /// Where the last tap-to-focus landed, in viewfinder points; its id restarts the reticle animation.
     @State private var focusTap: (point: CGPoint, id: Int)?
     /// The exposure when an up/down drag on the viewfinder began; nil when not dragging.
@@ -143,8 +143,13 @@ struct CameraScreen: View {
         .background(HingeReader { model.hingeChanged($0, angle: $1) })
         .sensoryFeedback(.selection, trigger: model.stock?.id)
         // Camera Control (iPhone 16 and later) and the volume buttons: a full press takes the picture.
-        .onCameraCaptureEvent(isEnabled: tab == .camera) { event in
+        .onCameraCaptureEvent(isEnabled: tab == .camera && model.volumeShutter) { event in
             if event.phase == .ended { Task { await model.shutterPressed() } }
+        }
+        .sheet(isPresented: $showingSettings) {
+            CameraSettingsSheet(model: model, showingDebug: $showingDebug) { destination in
+                tab = destination
+            }
         }
         // The subject sees the film look on the outer display while you shoot on the inner one.
         // Only while the camera tab shows, and only when switched on: otherwise the outer display sleeps.
@@ -168,54 +173,418 @@ struct CameraScreen: View {
 
     // MARK: Layouts
 
-    /// Page 1: one display upright (iPhone Duo's outer display, other iPhones): the wide layout's
-    /// columns laid across. The settings run along the picture's top edge and flash · lenses ·
-    /// flip along its lower edge; under it come the films (or the dial being set), then roll ·
-    /// shutter · exposure. The picture is always full width, never shrunk to make room: the
-    /// controls sit below it when they fit and float over its lower edge (on a scrim) when they
-    /// don't. Wider than tall (the inner display open flat, a phone on its side): the wide layout.
+    /// Portrait phone layout: top utility bar, optical viewfinder with quiet telemetry strip below,
+    /// progressive-disclosure EV/Film drawers, thumb-zone control deck, and unified bottom tab pill.
+    /// Wider than tall (iPhone Duo open flat, landscape): the wide layout.
     @ViewBuilder private func singleDisplay(size: CGSize) -> some View {
         if size.width > size.height {
             wideLayout(size: size)
         } else {
-            // A small margin keeps the picture's corners (and the controls in them) off the
-            // display's rounded corners.
-            let margin = Em.space2
-            let pictureHeight = (size.width - 2 * margin) / model.effectiveAspect.portraitRatio + margin
-            let overlap = max(0, pictureHeight + controlsHeight - size.height)
-            ZStack(alignment: .bottom) {
-                VStack(spacing: 0) {
-                    viewfinder(chrome: true, bottomInset: overlap)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, margin)
-                        .padding(.top, margin)
-                    Spacer(minLength: 0)
+            VStack(spacing: Em.space3) {
+                portraitTopBar
+
+                VStack(spacing: Em.space2) {
+                    viewfinder(chrome: false)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    telemetryStrip
                 }
+                .frame(maxHeight: .infinity)
+
+                statusLine
+                suggestionPanel
+
+                if let dial {
+                    portraitDialDrawer(dial)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else if showingFilmDrawer {
+                    portraitFilmDrawer
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+
                 VStack(spacing: Em.space3) {
-                    statusLine
-                    suggestionPanel
-                    filmsOrDial(.horizontal, thickness: 64)
-                        .frame(height: 64)
-                    shutterGroup(.horizontal)
+                    portraitSecondaryRow
+                    portraitShutterRow
+                    EmTabBar(selection: $tab)
                 }
-                .fixedSize(horizontal: false, vertical: true)   // its natural height, however much room the ZStack offers
-                .padding(.horizontal, Em.space4)
-                .padding(.top, overlap > 0 ? Em.space6 : Em.space2)
-                .padding(.bottom, Em.space2)
-                .background {
-                    if overlap > 0 {
-                        LinearGradient(stops: [.init(color: Em.bg.opacity(0), location: 0),
-                                               .init(color: Em.bg.opacity(0.7), location: 0.35),
-                                               .init(color: Em.bg.opacity(0.85), location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                            .clipShape(.rect(bottomLeadingRadius: Em.radiusLg, bottomTrailingRadius: Em.radiusLg))
-                            .allowsHitTesting(false)
+            }
+            .padding(.horizontal, Em.space4)
+            .padding(.vertical, Em.space2)
+            .animation(.easeOut(duration: 0.22), value: dial)
+            .animation(.easeOut(duration: 0.22), value: showingFilmDrawer)
+        }
+    }
+
+    /// Top utility bar above the viewfinder: Settings · Aspect · Flash on left; RAW · AUTO/MANUAL on right.
+    private var portraitTopBar: some View {
+        HStack(spacing: Em.space2) {
+            HStack(spacing: Em.space2) {
+                EmCircleButton(symbol: "slider.horizontal.3", label: "Camera settings") {
+                    showingSettings = true
+                }
+                EmUtilityChip(title: model.effectiveAspect.rawValue, mono: true) {
+                    withAnimation(.easeOut(duration: 0.16)) { model.cycleAspect() }
+                }
+                .disabled(model.waistLevel)
+                .accessibilityLabel("Aspect ratio \(model.effectiveAspect.rawValue)")
+
+                EmCircleButton(
+                    symbol: model.flash.symbol,
+                    label: "Flash \(model.flash.rawValue)",
+                    active: model.flash != .off
+                ) {
+                    model.cycleFlash()
+                }
+            }
+
+            Spacer(minLength: Em.space2)
+
+            HStack(spacing: Em.space2) {
+                let canSwitchRaw = !model.isFront && model.availableKinds.count > 1
+                Text(model.isFront ? "HEIF" : (model.rawKind == .proRAW ? "ProRAW" : "RAW"))
+                    .font(Em.edge)
+                    .foregroundStyle(canSwitchRaw ? Em.ink : Em.inkMuted)
+                    .padding(.horizontal, Em.space3)
+                    .frame(minHeight: 32)
+                    .background(Em.surfaceRaised, in: .capsule)
+                    .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
+                    .frame(minHeight: Em.tapMin)
+                    .contentShape(.capsule)
+                    .onTapGesture { if canSwitchRaw { switchRawKind() } }
+                    .onLongPressGesture { showingDebug.toggle() }
+                    .accessibilityLabel(model.isFront ? "HEIF" : (model.rawKind == .proRAW ? "Apple ProRAW" : "Bayer RAW"))
+                    .accessibilityAddTraits(.isButton)
+
+                EmUtilityChip(
+                    title: model.isManual ? "MANUAL" : "AUTO",
+                    mono: true,
+                    filled: true
+                ) {
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        model.setManual(!model.isManual)
+                        if !model.isManual && (dial == .iso || dial == .shutter) { dial = nil }
                     }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+                .accessibilityLabel(model.isManual ? "Manual exposure" : "Auto exposure")
             }
-            .animation(.snappy(duration: 0.25), value: dial)
         }
+    }
+
+    /// Quiet telemetry strip below the viewfinder: ISO & SS on left; AE/AF lock dot & active stock on right.
+    private var telemetryStrip: some View {
+        HStack {
+            HStack(spacing: Em.space3) {
+                Button {
+                    showingFilmDrawer = false
+                    openManualDial(.iso)
+                } label: {
+                    HStack(spacing: Em.space1) {
+                        Text("ISO").emEdge(Em.inkMuted)
+                        Text(isoText).emEdge(dial == .iso ? Em.amber : Em.ink)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("ISO \(isoText)")
+
+                Button {
+                    showingFilmDrawer = false
+                    openManualDial(.shutter)
+                } label: {
+                    HStack(spacing: Em.space1) {
+                        Text("SS").emEdge(Em.inkMuted)
+                        Text(shutterValueText).emEdge(dial == .shutter ? Em.amber : Em.ink)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Shutter speed \(shutterValueText)")
+            }
+
+            Spacer(minLength: Em.space2)
+
+            HStack(spacing: Em.space2) {
+                if model.isLocked {
+                    Circle()
+                        .fill(Em.amber)
+                        .frame(width: 7, height: 7)
+                        .accessibilityLabel("Exposure locked")
+                }
+                Text(model.stock?.shortName ?? "Film")
+                    .emEdge(Em.amber)
+                    .onLongPressGesture(minimumDuration: 0.25, perform: {}, onPressingChanged: compareWhileHeld)
+                    .accessibilityHint("Touch and hold to compare without film")
+            }
+        }
+        .padding(.horizontal, Em.space1)
+    }
+
+    /// Progressive disclosure inline drawer for EV, ISO, or Shutter Speed.
+    private func portraitDialDrawer(_ which: Dial) -> some View {
+        let title: String
+        let readoutValue: String
+        switch which {
+        case .bias:
+            title = "Exposure"
+            readoutValue = "\(biasText) EV"
+        case .iso:
+            title = "ISO"
+            readoutValue = isoText
+        case .shutter:
+            title = "Shutter"
+            readoutValue = shutterValueText
+        }
+        return VStack(spacing: Em.space2) {
+            HStack {
+                HStack(spacing: Em.space2) {
+                    Text(title).emEdge(Em.inkMuted)
+                    Text(readoutValue).font(Em.readout).foregroundStyle(Em.amber)
+                }
+                Spacer()
+                HStack(spacing: Em.space2) {
+                    if which == .bias && !model.isManual {
+                        Button { model.toggleLock() } label: {
+                            Image(systemName: model.isLocked ? "lock.fill" : "lock.open")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(model.isLocked ? Em.amber : Em.inkMuted)
+                                .frame(width: 32, height: 32)
+                                .background(Em.surfaceRaised, in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(model.isLocked ? "Unlock exposure" : "Lock exposure")
+                    } else {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                model.setManual(false)
+                                dial = nil
+                            }
+                        } label: {
+                            Text("AUTO")
+                                .emEdge(Em.amber)
+                                .padding(.horizontal, Em.space2)
+                                .frame(height: 30)
+                                .background(Em.surfaceRaised, in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { dial = nil }
+                    } label: {
+                        Text("Done")
+                            .font(Em.labelSm.weight(.semibold))
+                            .foregroundStyle(Em.onAmber)
+                            .padding(.horizontal, Em.space3)
+                            .frame(height: 30)
+                            .background(Em.amber, in: .capsule)
+                    }
+                    .buttonStyle(TactileScaleStyle())
+                }
+            }
+
+            dial(for: which, axis: .horizontal)
+                .frame(height: 44)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.1),
+                                             .init(color: .black, location: 0.9), .init(color: .clear, location: 1)],
+                                     startPoint: .leading, endPoint: .trailing))
+        }
+        .padding(Em.space3)
+        .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+        .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
+    }
+
+    /// Progressive disclosure inline Film Bag Tray: the 5 loaded stocks in the bag + Shelf shortcut.
+    private var portraitFilmDrawer: some View {
+        VStack(spacing: Em.space2) {
+            HStack(spacing: Em.space1) {
+                ForEach(Array(model.bag.enumerated()), id: \.element.id) { index, stock in
+                    let on = index == model.stockIndex
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            model.stockIndex = index
+                            showingFilmDrawer = false
+                        }
+                    } label: {
+                        VStack(spacing: Em.space1) {
+                            Capsule()
+                                .fill(on ? Em.onAmber : Em.groupDot(stock.group))
+                                .frame(height: 5)
+                            Text(stock.shortName)
+                                .font(Em.labelSm.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.72)
+                        }
+                        .foregroundStyle(on ? Em.onAmber : Em.ink)
+                        .padding(.horizontal, Em.space1)
+                        .padding(.vertical, Em.space2)
+                        .frame(maxWidth: .infinity)
+                        .background(on ? Em.amber : Em.surfaceRaised, in: .rect(cornerRadius: Em.radiusSm))
+                    }
+                    .buttonStyle(TactileScaleStyle())
+                    .accessibilityLabel("Load \(stock.name)")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+
+            HStack {
+                Text("BAG \(model.bag.count)/5").emEdge(Em.inkMuted)
+                Spacer()
+                Button {
+                    showingFilmDrawer = false
+                    tab = .shelf
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("All \(model.catalogue?.stocks.count ?? 72) films")
+                            .font(Em.labelSm.weight(.semibold))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(Em.amber)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, Em.space1)
+        }
+        .padding(Em.space2)
+        .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+        .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
+    }
+
+    /// Row 1 of thumb-zone deck: Lens switcher · Active Film Stock pill · EV trigger chip.
+    private var portraitSecondaryRow: some View {
+        let lenses = model.info?.lenses ?? [.wide]
+        return HStack(spacing: Em.space2) {
+            if lenses.count > 1 && !model.isFront {
+                HStack(spacing: Em.space1) {
+                    ForEach(lenses, id: \.self) { lens in
+                        let on = lens == model.info?.lens
+                        Button { Task { await model.setLens(lens) } } label: {
+                            Text(on ? lens.rawValue : lens.rawValue.replacingOccurrences(of: "×", with: ""))
+                                .font(Em.edge)
+                                .foregroundStyle(on ? Em.amber : Em.inkMuted)
+                                .padding(.horizontal, Em.space2)
+                                .frame(minWidth: 32, minHeight: 30)
+                                .background(on ? Em.surfaceHighest : .clear, in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(lens == .wide ? "Main camera" : "Ultra wide")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(Em.space1)
+                .background(Em.surfaceLow, in: .capsule)
+                .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
+                .sensoryFeedback(.selection, trigger: model.info?.lens)
+            } else {
+                Spacer().frame(width: 72)
+            }
+
+            Spacer(minLength: Em.space1)
+
+            // Film Stock Pill — toggles inline Film Bag tray; long-press bypasses film
+            Button {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    dial = nil
+                    showingFilmDrawer.toggle()
+                }
+            } label: {
+                HStack(spacing: Em.space2) {
+                    Image(systemName: "film")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Em.amber)
+                    Text(model.stock?.shortName ?? "Film")
+                        .font(Em.label)
+                        .foregroundStyle(Em.ink)
+                        .lineLimit(1)
+                    Image(systemName: showingFilmDrawer ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Em.inkMuted)
+                }
+                .padding(.horizontal, Em.space3)
+                .frame(minHeight: 36)
+                .background(Em.surfaceRaised, in: .capsule)
+                .overlay(Capsule().strokeBorder(showingFilmDrawer || model.isComparing ? Em.amber : Em.line, lineWidth: 1))
+            }
+            .buttonStyle(TactileScaleStyle())
+            .onLongPressGesture(minimumDuration: 0.3, perform: {}, onPressingChanged: compareWhileHeld)
+            .accessibilityLabel("Film stock, \(model.stock?.name ?? "none")")
+            .accessibilityHint("Opens film bag; hold to compare without film")
+
+            Spacer(minLength: Em.space1)
+
+            // EV Trigger Chip — toggles inline EV drawer
+            Button {
+                guard !model.isManual else {
+                    openManualDial(.iso)
+                    return
+                }
+                withAnimation(.easeOut(duration: 0.18)) {
+                    showingFilmDrawer = false
+                    dial = dial == .bias ? nil : .bias
+                }
+            } label: {
+                HStack(spacing: Em.space1) {
+                    Image(systemName: "plusminus")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Em.amber)
+                    Text(model.isManual ? meterText : biasText)
+                        .font(Em.edge)
+                        .foregroundStyle(dial == .bias ? Em.amber : Em.ink)
+                }
+                .padding(.horizontal, Em.space3)
+                .frame(minHeight: 36)
+                .background(Em.surface, in: .capsule)
+                .overlay(Capsule().strokeBorder(dial == .bias ? Em.amber : Em.line, lineWidth: 1))
+            }
+            .buttonStyle(TactileScaleStyle())
+            .accessibilityLabel(model.isManual ? "Meter \(meterText)" : "Exposure \(evText)")
+        }
+    }
+
+    /// Row 2 of thumb-zone deck: Roll thumbnail + counter · Tactile shutter · Flip camera.
+    private var portraitShutterRow: some View {
+        HStack {
+            portraitRollPreview
+                .frame(maxWidth: .infinity, alignment: .leading)
+            shutter
+            EmCircleButton(
+                symbol: "arrow.triangle.2.circlepath",
+                label: model.isFront ? "Switch to main camera" : "Switch to front camera",
+                size: 48
+            ) {
+                Task { await model.flipCamera() }
+            }
+            .disabled(model.isFlipping)
+            .opacity(model.isFlipping ? 0.45 : 1)
+            .sensoryFeedback(.selection, trigger: model.isFront)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .padding(.horizontal, Em.space2)
+    }
+
+    private var portraitRollPreview: some View {
+        Button { tab = .roll } label: {
+            let c = model.frameCounter
+            ZStack(alignment: .bottomTrailing) {
+                Group {
+                    if let image = lastThumbnail {
+                        Image(decorative: image, scale: 1).resizable().scaledToFill()
+                    } else {
+                        Em.surface
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(.rect(cornerRadius: Em.radiusMd))
+                .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
+                .overlay { if model.developing > 0 { ProgressView().tint(Em.ink) } }
+
+                Text("\(max(c.next - 1, 0))/\(c.capacity)")
+                    .font(.system(size: 9, weight: .medium, design: .monospaced).monospacedDigit())
+                    .foregroundStyle(Em.ink)
+                    .padding(.horizontal, 4).padding(.vertical, 1.5)
+                    .background(Em.surfaceLowest.opacity(0.9), in: .rect(cornerRadius: 4))
+                    .padding(2)
+            }
+        }
+        .buttonStyle(TactileScaleStyle())
+        .accessibilityLabel("View current roll, \(max(model.frameCounter.next - 1, 0)) of \(model.frameCounter.capacity) frames")
     }
 
     /// Page 5: inner display folded across (waist-level when half-open). The top page is the
@@ -354,18 +723,19 @@ struct CameraScreen: View {
                 .id(focusTap.id)
                 .position(focusTap.point)
             }
-            // The shutter blink: the picture goes dark for a moment as each frame is taken.
-            Color.black
+            // The shutter flash: crisp 90 ms white flash feedback as each frame is taken.
+            Em.shutterWhite
                 .keyframeAnimator(initialValue: 0.0, trigger: model.shutterBlinks) { view, opacity in
                     view.opacity(opacity)
                 } keyframes: { _ in
-                    LinearKeyframe(1, duration: 0.03)
-                    LinearKeyframe(1, duration: 0.05)
-                    LinearKeyframe(0, duration: 0.2)
+                    LinearKeyframe(0.65, duration: 0.03)
+                    LinearKeyframe(0.0, duration: 0.09)
                 }
                 .allowsHitTesting(false)
-            DashedThirds()
-            if !model.isFront && !model.rearFacesUser {
+            if model.showGrid {
+                DashedThirds()
+            }
+            if model.showLevel && !model.isFront && !model.rearFacesUser {
                 LevelIndicator(captureAngle: model.captureRotationAngle, previewAngle: model.previewRotationAngle,
                                portraitAngle: model.portraitRotationAngle)
             }
@@ -422,7 +792,9 @@ struct CameraScreen: View {
     private var viewfinderTouches: some View {
         ViewfinderTouchSurface(
             onTap: { point, size in
-                if dial != nil { withAnimation(.snappy(duration: 0.2)) { dial = nil } }
+                if dial != nil || showingFilmDrawer {
+                    withAnimation(.easeOut(duration: 0.16)) { dial = nil; showingFilmDrawer = false }
+                }
                 if model.focus(atViewPoint: point, viewSize: size) {
                     focusTap = (point, (focusTap?.id ?? 0) + 1)
                 }
@@ -576,8 +948,10 @@ struct CameraScreen: View {
     }
 
     private var shutter: some View {
-        EmShutter(busy: model.isCapturing || model.countdown != nil) { Task { await model.shutterPressed() } }
-            .disabled(!(model.info.map { $0.isFront || $0.availableKinds.contains(model.rawKind) } ?? false))
+        EmShutter(busy: model.isCapturing || model.countdown != nil, hapticsEnabled: model.shutterHaptics) {
+            Task { await model.shutterPressed() }
+        }
+        .disabled(!(model.info.map { $0.isFront || $0.availableKinds.contains(model.rawKind) } ?? false))
     }
 
     private var rollButton: some View {
@@ -664,53 +1038,9 @@ struct CameraScreen: View {
         return model.readout.map { ExposureStops.shutterLabel($0.seconds) } ?? "–"
     }
 
-    /// The settings that don't need to be at hand while shooting, and the other places.
+    /// Opens the elevated Camera Settings sheet (used by Duo/wide layouts).
     private func settingsMenu(compact: Bool) -> some View {
-        Menu {
-            Section("Camera") {
-                if !model.isFront, model.availableKinds.count > 1 {
-                    Picker("RAW format", selection: $model.rawKind) {
-                        ForEach(model.availableKinds, id: \.self) { kind in
-                            Text(kind == .proRAW ? "Apple ProRAW" : "Bayer RAW").tag(kind)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-                Picker("Flash", selection: $model.flash) {
-                    ForEach(FlashSetting.allCases, id: \.self) { Label($0.rawValue.capitalized, systemImage: $0.symbol).tag($0) }
-                }
-                .pickerStyle(.menu)
-                Picker("Self-timer", selection: $model.selfTimer) {
-                    Text("Off").tag(0)
-                    Text("3 seconds").tag(3)
-                    Text("10 seconds").tag(10)
-                }
-                .pickerStyle(.menu)
-                Picker("Exposure when developed", selection: $model.autoExposure) {
-                    Text("Lab meter").tag(true)
-                    Text("Keep the camera's").tag(false)
-                }
-                .pickerStyle(.menu)
-                .disabled(model.isManual)
-                Picker("Shape", selection: $model.aspect) {
-                    ForEach(CaptureAspect.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.menu)
-            }
-            Section {
-                if model.subjectViewAvailable { Toggle("Subject view", isOn: $model.subjectView) }
-                if FilmIntelligence.isAvailable {
-                    Button("Suggest films", systemImage: "sparkles") { Task { await model.suggestFilms() } }
-                        .disabled(model.isSuggesting)
-                }
-            }
-            Section {
-                Button("Library", systemImage: "photo.on.rectangle") { tab = .library }
-                Button("Roll", systemImage: "film") { tab = .roll }
-                Button("Shelf", systemImage: "square.grid.2x2") { tab = .shelf }
-            }
-            Button(showingDebug ? "Hide camera details" : "Camera details", systemImage: "info.circle") { showingDebug.toggle() }
-        } label: {
+        Button { showingSettings = true } label: {
             Text("MENU")
                 .font(.system(size: compact ? 15 : 17, weight: .medium).width(.condensed))
                 .tracking(1)
@@ -718,7 +1048,8 @@ struct CameraScreen: View {
                 .frame(minWidth: compact ? 52 : 72, minHeight: Em.tapMin)
                 .contentShape(.rect)
         }
-        .accessibilityLabel("Menu")
+        .buttonStyle(.plain)
+        .accessibilityLabel("Camera settings")
     }
 
     /// Flip, the lenses and flash. Down a column: flip at the top, the longest lens above, flash

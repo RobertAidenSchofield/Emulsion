@@ -1,10 +1,9 @@
 import ImageIO
 import SwiftUI
 
-/// The Roll (Emulsion design, page 3): the current roll as a contact sheet, its best frames,
-/// and earlier rolls. Tap a frame to develop it; long-press to delete. On iPhone Duo's inner
-/// display open like a book, it becomes a light table: the roll on the left page, the frame
-/// under the loupe (Develop) on the right.
+/// Roll Contact Sheet: the current roll as a 2-column 35mm contact sheet with manual + AI
+/// best-frame starring, a Develop shortcut, and earlier rolls below. On iPhone Duo open like a
+/// book, it becomes a light table: the roll on the left page, Develop under the loupe on the right.
 struct RollView: View {
     let model: CameraModel
     /// Shown as a tab (no Done button) rather than a sheet.
@@ -43,7 +42,7 @@ struct RollView: View {
     }
 
     private var bestFrames: FrameScores.Best { FrameScores.best(scores) }
-    private var best: Set<String> { bestFrames.ids }
+    private var best: Set<String> { bestFrames.ids.union(model.starredIDs) }
 
     var body: some View {
         GeometryReader { geo in
@@ -57,8 +56,13 @@ struct RollView: View {
                         Em.line.frame(width: max(d.width, 1))
                         NavigationStack {
                             if let loupe { DevelopView(shot: loupe, model: model).id(loupe.id) }
-                            else { ContentUnavailableView("Pick a frame", systemImage: "rectangle.on.rectangle",
-                                                         description: Text("It opens here, under the loupe.")) }
+                            else {
+                                ContentUnavailableView(
+                                    "Pick a frame",
+                                    systemImage: "rectangle.on.rectangle",
+                                    description: Text("It opens here, under the loupe.")
+                                )
+                            }
                         }
                         .environment(\.colorScheme, .dark)
                     }
@@ -80,7 +84,6 @@ struct RollView: View {
         }
         .task(id: model.rollVersion) {
             shots = RollStore.shots()
-            // `-EmulsionOpenNewest YES` (launch argument) opens the newest frame in Develop.
             if UserDefaults.standard.bool(forKey: "EmulsionOpenNewest"), path.isEmpty, let first = frames.last?.shot {
                 path.append(first)
             }
@@ -89,7 +92,6 @@ struct RollView: View {
             let current = frames.map(\.shot)
             scores = await FrameScores.shared.cached(current.map(\.id))
             scores = await FrameScores.shared.score(current)
-            // Titles and the roll's name come from Apple Intelligence, after the stars.
             scores = await FrameScores.shared.title(current)
             if let roll, roll.id != "loose" {
                 rollTitle = await FrameScores.shared.rollTitle(roll, filmName: model.catalogue?.stock(roll.stock)?.name ?? roll.stock)
@@ -102,20 +104,51 @@ struct RollView: View {
     private func sheet(onOpen: @escaping (Shot) -> Void) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Em.space4) {
-                VStack(alignment: .leading, spacing: Em.space1) {
-                    Text("Roll").font(Em.display).padding(.top, embedded ? Em.space2 : 0)
-                    if let rollTitle { Text(rollTitle).font(Em.title).foregroundStyle(Em.ink) }
-                    if let roll { Text(caption(roll)).emEdge() }
+                // Header + Develop chip
+                HStack(alignment: .top, spacing: Em.space2) {
+                    VStack(alignment: .leading, spacing: Em.space1) {
+                        Text("Roll")
+                            .font(Em.display)
+                            .padding(.top, embedded ? Em.space2 : 0)
+                        if let rollTitle {
+                            Text(rollTitle)
+                                .font(Em.body)
+                                .foregroundStyle(Em.ink)
+                        }
+                        if let roll {
+                            Text(caption(roll))
+                                .emEdge(Em.amber)
+                        }
+                    }
+                    Spacer(minLength: Em.space2)
+                    if let target = frames.last?.shot {
+                        EmUtilityChip(title: "Develop", mono: false) {
+                            onOpen(target)
+                        }
+                        .padding(.top, embedded ? Em.space2 : 0)
+                    }
                 }
+
                 if shots.isEmpty {
-                    ContentUnavailableView("No frames yet", systemImage: "film",
-                                           description: Text("Photos you take appear here as a contact sheet."))
+                    ContentUnavailableView(
+                        "No frames yet",
+                        systemImage: "film",
+                        description: Text("Photos you take appear here as a contact sheet.")
+                    )
+                    .padding(.vertical, Em.space8)
                 } else {
-                    segmented
+                    EmSegmentedPill(
+                        leftTitle: "Contact sheet",
+                        rightTitle: "Best frames",
+                        isRightSelected: $showBest
+                    )
+
                     contactSheet(onOpen: onOpen)
+
                     if showBest, let note = bestFrames.note {
                         Text(note).font(Em.callout).foregroundStyle(Em.inkMuted)
                     }
+
                     earlierRolls
                 }
             }
@@ -128,105 +161,141 @@ struct RollView: View {
             if !embedded { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
-        // As a tab there is nothing in the bar: give its height to the content.
         .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
     }
 
     private func caption(_ roll: FilmRoll) -> String {
         if roll.id == "loose" { return "Loose frames · \(roll.frames.count)" }
         let name = model.catalogue?.stock(roll.stock)?.shortName ?? roll.stock
-        let when = Calendar.current.isDateInToday(roll.loadedAt) ? "loaded today"
-            : "loaded " + roll.loadedAt.formatted(.dateTime.day().month(.abbreviated))
-        return "\(name) · \(roll.frames.count) of \(roll.capacity) · " + (roll.isFinished ? "finished" : when)
+        let when = Calendar.current.isDateInToday(roll.loadedAt) ? "Loaded today"
+            : "Loaded " + roll.loadedAt.formatted(.dateTime.month(.abbreviated).day())
+        return "\(name) · \(roll.frames.count) of \(roll.capacity) · " + (roll.isFinished ? "Finished" : when)
     }
 
-    private var segmented: some View {
-        HStack(spacing: 0) {
-            ForEach([false, true], id: \.self) { b in
-                let on = showBest == b
-                Button { withAnimation(.easeOut(duration: 0.2)) { showBest = b } } label: {
-                    Text(b ? "Best frames" : "Contact sheet").font(Em.label)
-                        .foregroundStyle(on ? Em.ink : Em.inkMuted)
-                        .frame(maxWidth: .infinity, minHeight: Em.tapMin)
-                        .background(on ? Em.surface : .clear, in: .capsule)
-                }
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(4)
-        .background(Em.surfaceRaised, in: .capsule)
-        .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
-    }
-
-    /// Dark card of frames whatever the theme: a contact sheet is a print of negatives.
+    /// 2-column 35mm contact sheet frame cards with inline star toggle.
     private func contactSheet(onOpen: @escaping (Shot) -> Void) -> some View {
         let shown = showBest ? frames.filter { best.contains($0.shot.id) } : frames
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Em.space3), count: 3), spacing: Em.space3) {
-            ForEach(shown, id: \.shot.id) { number, shot in
-                let isBest = best.contains(shot.id)
-                Button { onOpen(shot) } label: {
-                    VStack(alignment: .leading, spacing: Em.space1) {
-                        ShotThumbnail(shot: shot, version: model.rollVersion)
-                            .padding(isBest ? 3 : 0)
-                            .overlay(RoundedRectangle(cornerRadius: Em.radiusSm + 3).strokeBorder(isBest ? Em.amber : .clear, lineWidth: 2))
-                        Text(String(format: "%02d", number) + (isBest ? " ★" : ""))
-                            .font(Em.edge)
-                            .foregroundStyle(isBest ? Color(hex: 0xffa630) : Color(hex: 0xa3a0a8))
-                        if let title = scores[shot.id]?.title {
-                            Text(title).font(.caption2).foregroundStyle(Color(hex: 0xd6d3d9)).lineLimit(1)
-                        }
+        return Group {
+            if showBest && shown.isEmpty {
+                Text(scores.isEmpty ? "Scoring frames…" : "Tap the star on any frame to mark it as a best frame.")
+                    .font(Em.callout)
+                    .foregroundStyle(Em.inkMuted)
+                    .frame(maxWidth: .infinity)
+                    .padding(Em.space6)
+                    .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+                    .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
+            } else {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: Em.space3), GridItem(.flexible(), spacing: Em.space3)],
+                    spacing: Em.space3
+                ) {
+                    ForEach(shown, id: \.shot.id) { number, shot in
+                        let isBest = best.contains(shot.id)
+                        frameCard(number: number, shot: shot, isBest: isBest, onOpen: onOpen)
                     }
+                }
+            }
+        }
+    }
+
+    private func frameCard(number: Int, shot: Shot, isBest: Bool, onOpen: @escaping (Shot) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: Em.space1) {
+            ZStack(alignment: .topTrailing) {
+                Button { onOpen(shot) } label: {
+                    ShotThumbnail(shot: shot, version: model.rollVersion, aspectRatio: 4 / 3)
                 }
                 .buttonStyle(.plain)
-                .contextMenu {
-                    Button("Delete", systemImage: "trash", role: .destructive) {
-                        try? RollStore.delete(shot)
-                        shots = RollStore.shots()
-                    }
-                }
-                .accessibilityLabel("Frame \(number)\(scores[shot.id]?.title.map { ", " + $0 } ?? "")\(isBest ? ", best frame" : "")\(shot.isDeveloped ? "" : ", developing")")
-            }
-        }
-        .padding(Em.space3)
-        .background(Color(hex: 0x18181b), in: .rect(cornerRadius: Em.radiusMd))
-        .overlay {
-            if showBest && shown.isEmpty {
-                Text(scores.isEmpty ? "Scoring frames…" : "No standout frames on this roll yet.")
-                    .font(Em.callout).foregroundStyle(Color(hex: 0xa3a0a8)).padding(Em.space6)
-            }
-        }
 
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        model.toggleStar(shot.id)
+                    }
+                } label: {
+                    Image(systemName: isBest ? "star.fill" : "star")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isBest ? Em.amber : Em.inkMuted)
+                        .frame(width: 28, height: 28)
+                        .background(Em.surfaceLowest.opacity(0.82), in: .circle)
+                }
+                .buttonStyle(.plain)
+                .padding(Em.space1)
+                .accessibilityLabel(isBest ? "Unstar frame \(number)" : "Star frame \(number)")
+            }
+
+            Button { onOpen(shot) } label: {
+                HStack(spacing: Em.space1) {
+                    Text(String(format: "%02d", number) + (isBest ? " ★" : ""))
+                        .emEdge(isBest ? Em.amber : Em.inkMuted)
+                    Spacer(minLength: Em.space1)
+                    Text(scores[shot.id]?.title ?? (model.catalogue?.stock(roll?.stock ?? "")?.shortName ?? "Frame"))
+                        .font(Em.labelSm)
+                        .foregroundStyle(Em.ink)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, Em.space1)
+                .padding(.top, 2)
+                .padding(.bottom, 2)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(Em.space1)
+        .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+        .overlay(
+            RoundedRectangle(cornerRadius: Em.radiusMd)
+                .strokeBorder(isBest ? Em.amber : Em.line, lineWidth: isBest ? 1.5 : 1)
+        )
+        .contextMenu {
+            Button(isBest ? "Unstar frame" : "Star as best frame", systemImage: isBest ? "star.slash" : "star") {
+                model.toggleStar(shot.id)
+            }
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                try? RollStore.delete(shot)
+                shots = RollStore.shots()
+            }
+        }
     }
 
     @ViewBuilder private var earlierRolls: some View {
         let others = rolls.filter { $0.id != roll?.id }
         if !others.isEmpty {
-            Text(roll?.id == rolls.first?.id ? "Earlier rolls" : "Other rolls").font(Em.title).padding(.top, Em.space2)
-            VStack(spacing: 0) {
-                ForEach(Array(others.enumerated()), id: \.element.id) { i, r in
-                    Button { withAnimation(.easeOut(duration: 0.2)) { selectedRoll = r.id; showBest = false } } label: {
+            VStack(alignment: .leading, spacing: Em.space2) {
+                Text(roll?.id == rolls.first?.id ? "Earlier rolls" : "Other rolls")
+                    .font(Em.headline)
+                    .padding(.top, Em.space2)
+
+                ForEach(others, id: \.id) { r in
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            selectedRoll = r.id
+                            showBest = false
+                        }
+                    } label: {
                         HStack(spacing: Em.space3) {
                             RollCover(roll: r, shots: shots)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(r.id == "loose" ? "Loose frames" : (model.catalogue?.stock(r.stock)?.name ?? r.stock))
-                                    .font(Em.headline)
-                                Text("\(r.frames.count) frames · \(r.id == "loose" ? "before rolls" : (r.isFinished ? "finished" : "in progress"))")
-                                    .font(Em.callout).foregroundStyle(Em.inkMuted)
+                                    .font(Em.label)
+                                    .foregroundStyle(Em.ink)
+                                Text("\(r.frames.count) frame\(r.frames.count == 1 ? "" : "s") · \(r.id == "loose" ? "before rolls" : (r.isFinished ? "finished" : "in progress"))")
+                                    .emEdge(Em.inkMuted)
                             }
                             Spacer()
-                            Image(systemName: "chevron.right").foregroundStyle(Em.inkMuted)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Em.inkMuted)
                         }
-                        .padding(Em.space3)
+                        .padding(Em.space2)
+                        .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
+                        .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
                         .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
-                    if i < others.count - 1 { Em.line.frame(height: 1).padding(.leading, Em.space3) }
+                    .buttonStyle(TactileScaleStyle())
                 }
-            }
-            .background(Em.surface, in: .rect(cornerRadius: Em.radiusMd))
-            .overlay(RoundedRectangle(cornerRadius: Em.radiusMd).strokeBorder(Em.line, lineWidth: 1))
-            if selectedRoll != nil && selectedRoll != rolls.first?.id {
-                Button("Back to the latest roll") { selectedRoll = nil }.buttonStyle(EmButtonStyle(kind: .plain))
+
+                if selectedRoll != nil && selectedRoll != rolls.first?.id {
+                    Button("Back to latest roll") { selectedRoll = nil }
+                        .buttonStyle(EmButtonStyle(kind: .plain))
+                }
             }
         }
     }
@@ -240,9 +309,9 @@ private struct RollCover: View {
 
     var body: some View {
         Group {
-            if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() } else { Em.surfaceRaised }
+            if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() } else { Em.surfaceLowest }
         }
-        .frame(width: 52, height: 52)
+        .frame(width: 48, height: 48)
         .clipShape(.rect(cornerRadius: Em.radiusSm))
         .task(id: roll.id) {
             if let shot = shots.first(where: { roll.frames.first == $0.id }) {
@@ -256,15 +325,16 @@ private struct RollCover: View {
 struct ShotThumbnail: View {
     let shot: Shot
     let version: Int
+    var aspectRatio: CGFloat = 3 / 2
     @State private var image: CGImage?
 
     var body: some View {
-        Color(hex: 0x232327)
-            .aspectRatio(3 / 2, contentMode: .fit)
+        Em.surfaceLowest
+            .aspectRatio(aspectRatio, contentMode: .fit)
             .overlay {
                 if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() }
             }
-            .overlay { if !shot.isDeveloped { ProgressView().tint(.white) } }
+            .overlay { if !shot.isDeveloped { ProgressView().tint(Em.ink) } }
             .clipShape(.rect(cornerRadius: Em.radiusSm))
             .task(id: "\(shot.id)|\(version)") {
                 image = await Thumbnails.load(shot.isDeveloped ? shot.jpeg : shot.dng, maxPixels: 360)
@@ -273,7 +343,7 @@ struct ShotThumbnail: View {
 }
 
 extension Color {
-    /// A fixed colour (no theme): the contact sheet stays dark in the light library.
+    /// A fixed colour (no theme).
     init(hex: UInt32) { self.init(uiColor: UIColor(hex: hex)) }
 }
 
