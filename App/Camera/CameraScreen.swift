@@ -243,15 +243,10 @@ struct CameraScreen: View {
                 Spacer(minLength: 0)
             }
 
-            // Floating top utility bar + quiet telemetry over soft top scrim (clears outer front camera).
-            VStack(spacing: Em.space1) {
-                portraitTopBar(compact: true)
-                    .padding(.leading, clear.topLeading)
-                    .padding(.trailing, clear.topTrailing)
-                telemetryStrip
-                    .padding(.horizontal, Em.space2)
-                    .padding(.vertical, 4)
-                    .background(Em.surfaceLowest.opacity(0.62), in: .capsule)
+            // Single-row floating top utility bar with ISO & SS in the center dead space
+            // (no second telemetry row, no redundant film stock label; clears outer camera).
+            VStack(spacing: 0) {
+                portraitTopBar(compact: true, inlineExposure: true)
                     .padding(.leading, clear.topLeading)
                     .padding(.trailing, clear.topTrailing)
                 Spacer(minLength: 0)
@@ -261,14 +256,14 @@ struct CameraScreen: View {
             .background(alignment: .top) {
                 LinearGradient(
                     stops: [
-                        .init(color: Em.bg.opacity(0.78), location: 0),
-                        .init(color: Em.bg.opacity(0.35), location: 0.65),
+                        .init(color: Em.bg.opacity(0.76), location: 0),
+                        .init(color: Em.bg.opacity(0.28), location: 0.65),
                         .init(color: Em.bg.opacity(0), location: 1),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: 112 + clear.top)
+                .frame(height: 76 + clear.top)
                 .allowsHitTesting(false)
             }
 
@@ -311,9 +306,10 @@ struct CameraScreen: View {
         .animation(.easeOut(duration: 0.2), value: showingFilmDrawer)
     }
 
-    /// Top utility bar: Settings · Aspect · Flash on left; RAW · AUTO/MANUAL on right.
-    private func portraitTopBar(compact: Bool = false) -> some View {
-        let gap: CGFloat = compact ? 6 : Em.space2
+    /// Top utility bar: Settings · Aspect · Flash on left; optional center ISO/SS in closed mode;
+    /// RAW · AUTO/MANUAL on right.
+    private func portraitTopBar(compact: Bool = false, inlineExposure: Bool = false) -> some View {
+        let gap: CGFloat = compact ? 5 : Em.space2
         return HStack(spacing: gap) {
             HStack(spacing: gap) {
                 EmCircleButton(
@@ -343,12 +339,66 @@ struct CameraScreen: View {
 
             Spacer(minLength: 4)
 
+            if inlineExposure {
+                HStack(spacing: Em.space2) {
+                    if model.isLocked {
+                        Circle()
+                            .fill(Em.amber)
+                            .frame(width: 6, height: 6)
+                            .accessibilityLabel("Exposure locked")
+                    }
+                    Button {
+                        showingFilmDrawer = false
+                        openManualDial(.iso)
+                    } label: {
+                        VStack(spacing: 0) {
+                            Text("ISO")
+                                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Em.inkMuted)
+                            Text(isoText)
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced).monospacedDigit())
+                                .foregroundStyle(dial == .iso ? Em.amber : Em.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .padding(.horizontal, 4)
+                        .frame(minHeight: 34)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("ISO \(isoText)")
+
+                    Button {
+                        showingFilmDrawer = false
+                        openManualDial(.shutter)
+                    } label: {
+                        VStack(spacing: 0) {
+                            Text("SS")
+                                .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Em.inkMuted)
+                            Text(shutterValueText)
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced).monospacedDigit())
+                                .foregroundStyle(dial == .shutter ? Em.amber : Em.ink)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .padding(.horizontal, 4)
+                        .frame(minHeight: 34)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Shutter speed \(shutterValueText)")
+                }
+
+                Spacer(minLength: 4)
+            }
+
             HStack(spacing: gap) {
                 let canSwitchRaw = !model.isFront && model.availableKinds.count > 1
                 Text(model.isFront ? "HEIF" : (model.rawKind == .proRAW ? "ProRAW" : "RAW"))
                     .font(Em.edge)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(canSwitchRaw ? Em.ink : Em.inkMuted)
                     .padding(.horizontal, compact ? Em.space2 : Em.space3)
                     .frame(minHeight: compact ? 30 : 32)
@@ -362,7 +412,7 @@ struct CameraScreen: View {
                     .accessibilityAddTraits(.isButton)
 
                 EmUtilityChip(
-                    title: model.isManual ? "MANUAL" : "AUTO",
+                    title: model.isManual ? (inlineExposure ? "MAN" : "MANUAL") : "AUTO",
                     mono: true,
                     filled: true,
                     compact: compact
@@ -568,15 +618,17 @@ struct CameraScreen: View {
                                 .font(Em.edge)
                                 .foregroundStyle(on ? Em.amber : Em.inkMuted)
                                 .padding(.horizontal, Em.space2)
-                                .frame(minWidth: 32, minHeight: 30)
-                                .background(on ? Em.surfaceHighest : .clear, in: .capsule)
+                                .frame(minWidth: 36, minHeight: 34)
+                                .background(on ? Em.surfaceHighest : Color.clear, in: .capsule)
+                                .contentShape(.capsule)
                         }
                         .buttonStyle(.plain)
+                        .disabled(model.isFlipping)
                         .accessibilityLabel(lens == .wide ? "Main camera" : "Ultra wide")
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
-                .padding(Em.space1)
+                .padding(3)
                 .background(Em.surfaceLow, in: .capsule)
                 .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
                 .sensoryFeedback(.selection, trigger: model.info?.lens)
@@ -969,15 +1021,17 @@ struct CameraScreen: View {
                                 .font(Em.edge)
                                 .foregroundStyle(on ? Em.amber : Em.inkMuted)
                                 .padding(.horizontal, Em.space2)
-                                .frame(minWidth: 34, minHeight: 30)
-                                .background(on ? Em.surfaceHighest : .clear, in: .capsule)
+                                .frame(minWidth: 36, minHeight: 34)
+                                .background(on ? Em.surfaceHighest : Color.clear, in: .capsule)
+                                .contentShape(.capsule)
                         }
                         .buttonStyle(.plain)
+                        .disabled(model.isFlipping)
                         .accessibilityLabel(lens == .wide ? "Main camera" : "Ultra wide")
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
-                .padding(Em.space1)
+                .padding(3)
                 .background(Em.surface, in: .capsule)
                 .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
                 .sensoryFeedback(.selection, trigger: model.info?.lens)

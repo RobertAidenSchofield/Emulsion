@@ -187,13 +187,17 @@ final class CameraModel {
     }
 
     func setLens(_ lens: Lens) async {
-        guard lens != info?.lens else { return }
+        guard !isFlipping, lens != info?.lens else { return }
+        isFlipping = true
         isLocked = false
+        defer { isFlipping = false }
         do {
             let info = try await service.switchLens(to: lens)
             self.info = info
             if !info.availableKinds.contains(rawKind), let first = info.availableKinds.first { rawKind = first }
             await applyExposure()
+            updateViewfinderStyle()
+            status = .running
         } catch {
             status = .failed(error.localizedDescription)
         }

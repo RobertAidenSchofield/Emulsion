@@ -93,9 +93,9 @@ final class LiveTiles {
             drawn = true
         }
         guard drawn, let commands else { return }
-        let backing = frame.backing   // the camera buffer stays alive until the GPU is done
+        // Capture the whole (Sendable) snapshot so the camera buffer stays alive until the GPU is done.
         commands.addCompletedHandler { [weak self] _ in
-            _ = backing
+            _ = frame.backing
             Task { @MainActor in self?.tiles.values.forEach { $0.inFlight = false } }
         }
         commands.commit()
