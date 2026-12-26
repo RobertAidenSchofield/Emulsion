@@ -10,6 +10,8 @@ struct ZoomablePhoto: UIViewRepresentable {
     var cornerRadius: CGFloat = 0
     var onPress: ((Bool) -> Void)?
     var onZoom: ((CGFloat) -> Void)?
+    var requestedZoom: CGFloat? = nil
+    var onAdjustment: ((CGPoint?, CGFloat) -> Void)? = nil
 
     func makeUIView(context: Context) -> ZoomingImageView {
         let view = ZoomingImageView()
@@ -20,12 +22,20 @@ struct ZoomablePhoto: UIViewRepresentable {
     func updateUIView(_ view: ZoomingImageView, context: Context) {
         view.onPress = onPress
         view.onZoom = onZoom
+        view.onAdjustment = onAdjustment
         view.cornerRadius = cornerRadius
         view.show(image)
+        if let requestedZoom, requestedZoom != view.lastRequest {
+            view.lastRequest = requestedZoom
+            DispatchQueue.main.async { [weak view] in
+                view?.setZoomScale(requestedZoom, animated: !UIAccessibility.isReduceMotionEnabled)
+            }
+        }
     }
 
     @MainActor static func dismantleUIView(_ view: ZoomingImageView, coordinator: ()) {
         view.onPress?(false)
+        view.onAdjustment?(nil, view.bounds.width)
     }
 }
 
@@ -34,6 +44,9 @@ final class ZoomingImageView: UIScrollView, UIScrollViewDelegate {
     private var pixelSize = CGSize.zero
     private var fittedFor = CGSize.zero
     private var pressing = false
+    var onAdjustment: ((CGPoint?, CGFloat) -> Void)?
+    private let adjustmentPan = UIPanGestureRecognizer()
+    var lastRequest: CGFloat?
     var onPress: ((Bool) -> Void)?
     var onZoom: ((CGFloat) -> Void)?
     var cornerRadius: CGFloat = 0 { didSet { updateCorners() } }
@@ -66,6 +79,10 @@ final class ZoomingImageView: UIScrollView, UIScrollViewDelegate {
         hold.minimumPressDuration = 0.25
         hold.allowableMovement = 12
         addGestureRecognizer(hold)
+        adjustmentPan.maximumNumberOfTouches = 1
+        adjustmentPan.addTarget(self, action: #selector(adjustPhoto(_:)))
+        addGestureRecognizer(adjustmentPan)
+        panGestureRecognizer.require(toFail: adjustmentPan)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -121,14 +138,24 @@ final class ZoomingImageView: UIScrollView, UIScrollViewDelegate {
 
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
         if zoomScale > 1.01 {
-            setZoomScale(1, animated: true)
+            setZoomScale(1, animated: !UIAccessibility.isReduceMotionEnabled)
             return
         }
         let target = min(2.5, maximumZoomScale)
         let p = tap.location(in: imageView)
         let size = CGSize(width: bounds.width / target, height: bounds.height / target)
         zoom(to: CGRect(x: p.x - size.width / 2, y: p.y - size.height / 2, width: size.width, height: size.height),
-             animated: true)
+             animated: !UIAccessibility.isReduceMotionEnabled)
+    }
+
+    override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        if gesture === adjustmentPan { return onAdjustment != nil && zoomScale <= 1.01 && !pressing && !isZooming }
+        return super.gestureRecognizerShouldBegin(gesture)
+    }
+
+    @objc private func adjustPhoto(_ gesture: UIPanGestureRecognizer) {
+        let moving = gesture.state == .began || gesture.state == .changed
+        onAdjustment?(moving ? gesture.translation(in: self) : nil, bounds.width)
     }
 
     @objc private func held(_ hold: UILongPressGestureRecognizer) {

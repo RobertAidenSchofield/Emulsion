@@ -9,6 +9,7 @@ struct RollView: View {
     let model: CameraModel
     /// Shown as a tab (no Done button) rather than a sheet.
     var embedded = false
+    var openCamera: (() -> Void)? = nil
 
     @State private var shots: [Shot] = []
     @State private var selectedRoll: String?          // nil = the most recent roll
@@ -16,6 +17,8 @@ struct RollView: View {
     @State private var scores: [String: FrameScores.Score] = [:]
     @State private var path: [Shot] = []
     @State private var loupe: Shot?
+    @State private var session = EditSession()
+    @State private var selectedID: String?
     @State private var rollTitle: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -53,10 +56,13 @@ struct RollView: View {
                 if let d = bookFold {
                     // Light table: roll | crease | loupe.
                     HStack(spacing: 0) {
-                        NavigationStack { sheet(onOpen: { loupe = $0 }) }.frame(width: d.minX)
+                        NavigationStack { sheet(onOpen: { shot in
+                            guard shot != loupe else { return }
+                            session.leave { loupe = shot; selectedID = shot.id }
+                        }) }.frame(width: d.minX)
                         Em.line.frame(width: max(d.width, 1))
                         NavigationStack {
-                            if let loupe { DevelopView(shot: loupe, model: model).id(loupe.id) }
+                            if let loupe { DevelopView(shot: loupe, model: model, session: session, closePane: { self.loupe = nil }).id(loupe.id) }
                             else { ContentUnavailableView("Pick a frame", systemImage: "rectangle.on.rectangle",
                                                          description: Text("It opens here, under the loupe.")) }
                         }
@@ -64,8 +70,8 @@ struct RollView: View {
                     }
                 } else {
                     NavigationStack(path: $path) {
-                        sheet(onOpen: { path.append($0) })
-                            .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model) }
+                        sheet(onOpen: { selectedID = $0.id; path.append($0) })
+                            .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model, session: session) }
                     }
                 }
             }
@@ -75,8 +81,12 @@ struct RollView: View {
                     path.removeAll()
                 } else if !isBook, let active = loupe, path.isEmpty {
                     path = [active]
+                    loupe = nil
                 }
             }
+        }
+        .onChange(of: path) { _, new in
+            if new.isEmpty && loupe == nil { session.close {} }
         }
         .task(id: model.rollVersion) {
             shots = RollStore.shots()
@@ -103,13 +113,17 @@ struct RollView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Em.space4) {
                 VStack(alignment: .leading, spacing: Em.space1) {
-                    Text("Roll").font(Em.display).padding(.top, embedded ? Em.space2 : 0)
+                    if !embedded { Text("Roll").font(Em.title) }
                     if let rollTitle { Text(rollTitle).font(Em.title).foregroundStyle(Em.ink) }
                     if let roll { Text(caption(roll)).emEdge() }
                 }
                 if shots.isEmpty {
                     ContentUnavailableView("No frames yet", systemImage: "film",
                                            description: Text("Photos you take appear here as a contact sheet."))
+                    if let openCamera {
+                        Button("Open Camera", action: openCamera).buttonStyle(EmButtonStyle(kind: .primary))
+                            .frame(maxWidth: .infinity)
+                    }
                 } else {
                     segmented
                     contactSheet(onOpen: onOpen)
@@ -122,7 +136,7 @@ struct RollView: View {
             .padding(.horizontal, Em.space4)
             .padding(.bottom, Em.space8)
         }
-        .background(Em.bg)
+        .background(Color.black)
         .foregroundStyle(Em.ink)
         .toolbar {
             if !embedded { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
@@ -148,14 +162,13 @@ struct RollView: View {
                     Text(b ? "Best frames" : "Contact sheet").font(Em.label)
                         .foregroundStyle(on ? Em.ink : Em.inkMuted)
                         .frame(maxWidth: .infinity, minHeight: Em.tapMin)
-                        .background(on ? Em.surface : .clear, in: .capsule)
+                        .foregroundStyle(on ? Em.amber : Em.inkMuted)
+                        .overlay(alignment: .bottom) { if on { Rectangle().fill(Em.amber).frame(height: 2) } }
                 }
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
-        .padding(4)
-        .background(Em.surfaceRaised, in: .capsule)
-        .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
+
     }
 
     /// Dark card of frames whatever the theme: a contact sheet is a print of negatives.
@@ -166,7 +179,8 @@ struct RollView: View {
                 let isBest = best.contains(shot.id)
                 Button { onOpen(shot) } label: {
                     VStack(alignment: .leading, spacing: Em.space1) {
-                        ShotThumbnail(shot: shot, version: model.rollVersion)
+                        ShotThumbnail(shot: shot, version: model.rollVersion, pending: model.pendingFrames.contains(shot.id))
+                            .overlay(RoundedRectangle(cornerRadius: Em.radiusSm).strokeBorder(selectedID == shot.id ? Em.amber : .clear, lineWidth: 2))
                             .padding(isBest ? 3 : 0)
                             .overlay(RoundedRectangle(cornerRadius: Em.radiusSm + 3).strokeBorder(isBest ? Em.amber : .clear, lineWidth: 2))
                         Text(String(format: "%02d", number) + (isBest ? " ★" : ""))
@@ -180,15 +194,16 @@ struct RollView: View {
                 .buttonStyle(.plain)
                 .contextMenu {
                     Button("Delete", systemImage: "trash", role: .destructive) {
+                        guard session.draft?.shot != shot else { return }
                         try? RollStore.delete(shot)
                         shots = RollStore.shots()
                     }
+                    .disabled(session.draft?.shot == shot)
                 }
-                .accessibilityLabel("Frame \(number)\(scores[shot.id]?.title.map { ", " + $0 } ?? "")\(isBest ? ", best frame" : "")\(shot.isDeveloped ? "" : ", developing")")
+                .accessibilityLabel("Frame \(number)\(scores[shot.id]?.title.map { ", " + $0 } ?? "")\(isBest ? ", best frame" : "")\(shot.isDeveloped ? "" : (model.pendingFrames.contains(shot.id) ? ", developing" : ", needs development"))")
             }
         }
-        .padding(Em.space3)
-        .background(Color(hex: 0x18181b), in: .rect(cornerRadius: Em.radiusMd))
+
         .overlay {
             if showBest && shown.isEmpty {
                 Text(scores.isEmpty ? "Scoring frames…" : "No standout frames on this roll yet.")
@@ -256,6 +271,7 @@ private struct RollCover: View {
 struct ShotThumbnail: View {
     let shot: Shot
     let version: Int
+    var pending = false
     @State private var image: CGImage?
 
     var body: some View {
@@ -264,7 +280,15 @@ struct ShotThumbnail: View {
             .overlay {
                 if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() }
             }
-            .overlay { if !shot.isDeveloped { ProgressView().tint(.white) } }
+            .overlay {
+                if !shot.isDeveloped {
+                    if pending { ProgressView().tint(.white) }
+                    else {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.white)
+                            .padding(6).background(.black.opacity(0.8), in: .circle)
+                    }
+                }
+            }
             .clipShape(.rect(cornerRadius: Em.radiusSm))
             .task(id: "\(shot.id)|\(version)") {
                 image = await Thumbnails.load(shot.isDeveloped ? shot.jpeg : shot.dng, maxPixels: 360)

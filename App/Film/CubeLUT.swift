@@ -167,6 +167,13 @@ struct LUTLibrary: @unchecked Sendable {
         return merged
     }
 
+    /// Install one completed look without overwriting other loads that finished meanwhile.
+    mutating func install(_ stock: Stock, from prepared: LUTLibrary) {
+        guard let texture = prepared[stock] else { return }
+        textures[stock.id] = texture
+        failures[stock.id] = nil
+    }
+
     /// Drops one stock's texture (its look changed; it will be baked again).
     func removing(_ id: String) -> LUTLibrary {
         var copy = self

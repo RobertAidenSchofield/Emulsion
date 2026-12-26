@@ -1,5 +1,8 @@
 import AVFoundation
 import CoreVideo
+#if DEBUG && targetEnvironment(simulator)
+import CoreImage
+#endif
 import Metal
 import MetalKit
 import os
@@ -91,6 +94,31 @@ final class LivePreviewRenderer: NSObject, MTKViewDelegate, AVCaptureVideoDataOu
     }
 
     func stats() -> Stats { statsLock.withLock { $0 } }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// Feed a still through the real preview and tile shaders for layout checks only.
+    @MainActor func previewFixture(_ url: URL) async {
+        guard let image = CIImage(contentsOf: url) else { return }
+        var buffer: CVPixelBuffer?
+        let attributes = [kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary
+        CVPixelBufferCreate(nil, Int(image.extent.width), Int(image.extent.height),
+                            kCVPixelFormatType_32BGRA, attributes, &buffer)
+        guard let buffer else { return }
+        CIContext(mtlDevice: device).render(image, to: buffer)
+        var backing: CVMetalTexture?
+        CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, buffer, nil, .bgra8Unorm,
+                                                  CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer), 0, &backing)
+        guard let backing, let texture = CVMetalTextureGetTexture(backing) else { return }
+        setRotation(0)
+        var counter = 0
+        while !Task.isCancelled {
+            counter += 1
+            let frame = Frame(texture: texture, backing: backing, serial: counter)
+            latest.withLock { $0 = frame }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+    }
+    #endif
 
     // MARK: Video queue
 

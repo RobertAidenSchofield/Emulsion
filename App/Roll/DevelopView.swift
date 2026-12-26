@@ -3,36 +3,72 @@ import Observation
 import Photos
 import SwiftUI
 
-/// Develop (Emulsion design, page 4): re-develop one frame. Export is the screen's one primary
-/// action. Films, the four ink sliders and the Lab are all inline, so the photo is never covered:
-/// - Phone: the photo at its own shape; every point it doesn't need goes to one scrolling
-///   column of controls (Film, Adjust, Lab).
-/// - Wide (iPhone Duo open, landscape): photo on the left page, every control on the right page,
-///   the fold left empty. Spectral films can show the negative beside the print.
+/// Owned by the collection so folding the display cannot discard an edit.
+@MainActor @Observable
+final class EditSession {
+    var draft: DevelopModel?
+    var destination: (() -> Void)?
+    var asking = false
+
+    func leave(_ action: @escaping () -> Void) {
+        guard draft?.isSaving != true else { return }
+        if draft?.hasChanges == true {
+            destination = action
+            asking = true
+        } else {
+            close(action)
+        }
+    }
+
+    func close(_ action: () -> Void) {
+        draft?.release()
+        draft = nil
+        destination = nil
+        action()
+    }
+}
+
+/// Phones keep one adjustment below the image. Wider and folded layouts keep the
+/// detailed tools beside the same draft, with a separate negative where space allows.
 struct DevelopView: View {
     let shot: Shot
     let model: CameraModel
-    @State private var edit: DevelopModel?
+    @Bindable var session: EditSession
+    var closePane: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmingRevert = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var edit: DevelopModel? { session.draft }
     @State private var tiles: ShelfPreviews?
     @State private var showingShelf = false
+    @State private var showMixer = false
     @State private var bookDefaulted = false
     /// Whether a slider is being dragged: Reset waits until the finger lifts.
     @State private var sliders = SliderActivity()
 
     var body: some View {
         Group {
-            if let edit { content(edit) } else { ProgressView() }
+            if let edit, edit.shot == shot {
+                content(edit).disabled(edit.isSaving)
+            } else if model.developer == nil || model.catalogue == nil {
+                ContentUnavailableView("Editing unavailable", systemImage: "exclamationmark.triangle",
+                                       description: Text("Reopen Emulsion to try again."))
+            } else { ProgressView() }
         }
-        .background(Em.bg)
+        .background(Color.black.ignoresSafeArea())
         .foregroundStyle(Em.ink)
         .environment(\.colorScheme, .dark)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Em.bg, for: .navigationBar)
+        .toolbarBackground(Color.black, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task {
-            if edit == nil, let developer = model.developer, let catalogue = model.catalogue {
-                let e = DevelopModel(shot: shot, developer: developer, catalogue: catalogue)
-                edit = e
+            if let developer = model.developer, let catalogue = model.catalogue {
+                let e: DevelopModel
+                if let edit, edit.shot == shot { e = edit }
+                else {
+                    e = DevelopModel(shot: shot, developer: developer, catalogue: catalogue, didSave: { [model, shot] in model.editSaved(shot) })
+                    session.draft = e
+                }
                 // Film tiles show this photo (not the live camera) through every film.
                 if let device = model.renderer?.device ?? MTLCreateSystemDefaultDevice() {
                     tiles = ShelfPreviews(device: device) { [e] in await e.neutralFrame() }
@@ -42,8 +78,37 @@ struct DevelopView: View {
             }
         }
         .environment(sliders)
-        .onDisappear { edit?.release() }
-        .preference(key: HidesTabBarKey.self, value: true)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Cancel") {
+                    session.leave {
+                        if let closePane { closePane() } else { dismiss() }
+                    }
+                }
+                .foregroundStyle(.white)
+                .disabled(edit?.isSaving == true)
+            }
+            .sharedBackgroundVisibility(.hidden)
+        }
+        .confirmationDialog("Save changes before leaving?", isPresented: $session.asking, titleVisibility: .visible) {
+            Button("Save here") {
+                guard let action = session.destination, let edit else { return }
+                Task {
+                    if await edit.save() { session.close(action) }
+                    else { session.destination = nil }
+                }
+            }
+            Button("Discard changes", role: .destructive) {
+                if let action = session.destination { session.close(action) }
+            }
+            Button("Keep editing", role: .cancel) { session.destination = nil }
+        }
+        .confirmationDialog("Discard changes since the last save?", isPresented: $confirmingRevert, titleVisibility: .visible) {
+            Button("Revert", role: .destructive) { edit?.revert() }
+            Button("Keep editing", role: .cancel) {}
+        }
+        .preference(key: HidesCollectionHeaderKey.self, value: true)
     }
 
     // MARK: Layout
@@ -106,42 +171,71 @@ struct DevelopView: View {
                     if verticalFold != nil, !bookDefaulted { bookDefaulted = true; edit.showNegativeInLab = true }
                 }
             } else {
-                // Phone: the photo at its own shape (no empty bands), and every bit of height it
-                // doesn't need goes to the controls, one scrolling column. A landscape frame shows
-                // the film strip and all four sliders at once; a portrait one leaves the controls
-                // at least `minControls`.
-                let minControls: CGFloat = 280
-                let width = geo.size.width - 2 * Em.space4
-                let aspect = edit.preview.map { CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 3 / 2
-                let photoHeight = max(min(width / aspect, geo.size.height - minControls), 120)
-                VStack(spacing: Em.space3) {
+                VStack(spacing: 0) {
                     photoPane(edit, both: false, stacked: false)
-                        .frame(height: photoHeight)
-                        .padding(.horizontal, Em.space4)
-                    toolBar(edit).padding(.horizontal, Em.space4)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: Em.space4) {
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .top) {
                             if let message = edit.message {
-                                Text(message).font(Em.callout).foregroundStyle(Em.inkMuted)
+                                Text(message).font(.subheadline).foregroundStyle(.white)
+                                    .padding(8).background(.black.opacity(0.8)).padding(.top, 6)
+                                    .allowsHitTesting(false)
                             }
-                            toolPane(edit, columns: 2)
                         }
-                        .padding(.horizontal, Em.space4)
-                        .padding(.top, Em.space1)
+                    if edit.adjustment != nil {
+                        adjustmentPanel(edit)
+                    } else {
+                        ScrollView {
+                            toolPane(edit, columns: typeSize.isAccessibilitySize ? 1 : 2)
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(height: min(geo.size.height * 0.4, typeSize.isAccessibilitySize ? 275 : 190))
                     }
-                    .scrollBounceBehavior(.basedOnSize)
+                    editNavigation(edit)
                 }
-                .padding(.bottom, Em.space2)
             }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
-                    Text(edit.recipe.frame.map { String(format: "Frame %02d", $0) } ?? (shot.isImported ? "Library" : "Develop")).emEdge()
-                    if let title = edit.title { Text(title).font(Em.callout).lineLimit(1) }
+                Menu {
+                    if let adjustment = edit.adjustment {
+                        Section(edit.tool.rawValue) {
+                            ForEach(edit.adjustments, id: \.self) { option in
+                                Button { edit.adjustmentIndex = edit.adjustments.firstIndex(of: option) ?? 0 } label: {
+                                    if option == adjustment { Label(option.rawValue, systemImage: "checkmark") }
+                                    else { Text(option.rawValue) }
+                                }
+                            }
+                        }
+                        Button("Reset \(adjustment.rawValue)") { edit.adjust(0) }
+                    }
+                    if edit.tool != .film && edit.isChanged(edit.tool) {
+                        Button("Reset \(edit.tool.rawValue)") { edit.reset(edit.tool) }
+                    }
+                    Section("More tools") {
+                        Button("Effects", systemImage: EditTool.effects.symbol) { edit.tool = .effects }
+                        Button("Lab", systemImage: EditTool.lab.symbol) { edit.tool = .lab }
+                        Button("Color mixer", systemImage: "slider.horizontal.3") { showMixer = true }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(edit.adjustment?.rawValue ?? edit.tool.rawValue).lineLimit(1)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .foregroundStyle(.white)
                 }
+                .disabled(edit.isSaving)
             }
             ToolbarItem(placement: .topBarTrailing) { exportMenu(edit) }
+                .sharedBackgroundVisibility(.hidden)
+        }
+        .sheet(isPresented: $showMixer) {
+            NavigationStack {
+                ScrollView { MixerControls(edit: edit, columns: 1).padding() }
+                    .navigationTitle("Color mixer")
+                    .toolbar { Button("Done") { showMixer = false } }
+            }
+            .environment(sliders).preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showingShelf) {
             if let tiles {
@@ -156,24 +250,56 @@ struct DevelopView: View {
 
     private func exportMenu(_ edit: DevelopModel) -> some View {
         Menu {
-            Button("Save to Photos", systemImage: "photo.on.rectangle") { Task { await edit.saveToPhotos() } }
             if edit.isDirty {
                 Button("Save here", systemImage: "checkmark") { Task { await edit.save() } }
-                Button("Revert", systemImage: "arrow.uturn.backward") { edit.revert() }
+            }
+            Button("Save to Photos", systemImage: "photo.on.rectangle") { Task { await edit.saveToPhotos() } }
+            if edit.hasChanges {
+                Button("Revert", systemImage: "arrow.uturn.backward") { confirmingRevert = true }
             } else if shot.isDeveloped {
                 ShareLink("Share…", item: shot.jpeg)
             }
         } label: {
-            Group {
-                if edit.isSaving { ProgressView().tint(Em.onAmber) } else { Text("Export") }
-            }
-            .font(Em.headline)
-            .foregroundStyle(Em.onAmber)
-            .padding(.horizontal, Em.space4)
-            .frame(minHeight: 36)
-            .background(Em.amber, in: .capsule)
+            if edit.isSaving { ProgressView().tint(Em.amber) }
+            else { Text("Save").foregroundStyle(Em.amber) }
         }
-        .accessibilityLabel("Export")
+        .accessibilityLabel("Save and export")
+        .disabled(edit.isSaving)
+    }
+
+    private func adjustmentPanel(_ edit: DevelopModel) -> some View {
+        VStack(spacing: 0) {
+            Text(edit.adjustmentText)
+                .font(.title.monospacedDigit()).foregroundStyle(.white)
+                .frame(minHeight: 44)
+                .onTapGesture(count: 2) { edit.adjust(0) }
+            AdjustmentScale(value: edit.adjustmentValue, limit: edit.adjustmentLimit,
+                            step: edit.adjustmentStep, label: edit.adjustment?.rawValue ?? "",
+                            readout: edit.adjustmentText, change: edit.adjust)
+        }
+        .padding(.horizontal, 18).padding(.top, 12)
+    }
+
+    private func editNavigation(_ edit: DevelopModel) -> some View {
+        let primary: [EditTool] = [.film, .light, .colour, .crop]
+        return HStack(spacing: 0) {
+            ForEach(primary, id: \.self) { tool in
+                Button { edit.tool = tool } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: tool == .colour ? "circle.grid.2x2" : tool.symbol)
+                            .font(.title2.weight(.light))
+                        Text(tool == .colour ? "Color" : tool.rawValue)
+                            .font(.subheadline).lineLimit(1).minimumScaleFactor(0.65)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 68)
+                    .contentShape(.rect)
+                }
+                .foregroundStyle(edit.tool == tool ? Em.amber : .white)
+                .accessibilityAddTraits(edit.tool == tool ? .isSelected : [])
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 6)
     }
 
     // MARK: Photo
@@ -215,9 +341,6 @@ struct DevelopView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(caption ?? "Photo")
-        .accessibilityHint(compare ? "Pinch or double-tap to zoom. Touch and hold to compare without film" : "Pinch or double-tap to zoom")
     }
 
     // MARK: Film
@@ -235,21 +358,24 @@ struct DevelopView: View {
     private func filmStrip(_ edit: DevelopModel) -> some View {
         let stocks = stripStocks(edit)
         return VStack(alignment: .leading, spacing: Em.space2) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(edit.stock?.name ?? "").font(Em.headline).lineLimit(1)
+            let heading = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+            heading {
+                Text(edit.stock?.name ?? "").font(Em.headline).fixedSize(horizontal: false, vertical: true)
                     .accessibilityHint(edit.stock?.tagline ?? "")
-                if edit.stock?.isSpectral == true { SpectralMark(iconOnly: true) }
+                if !typeSize.isAccessibilitySize && edit.stock?.isSpectral == true { SpectralMark(iconOnly: true) }
                 Spacer()
                 if FilmIntelligence.isAvailable {
                     Button { Task { await edit.suggestFilms() } } label: {
                         if edit.isSuggesting { ProgressView().tint(Em.amberInk) } else { Label("Suggest", systemImage: "sparkles") }
                     }
                     .font(Em.label).foregroundStyle(Em.amberInk)
+                    .frame(minHeight: Em.tapMin)
                     .disabled(edit.isSuggesting)
                     .padding(.trailing, Em.space2)
                 }
                 Button("All films") { showingShelf = true }
                     .font(Em.label).foregroundStyle(Em.amberInk)
+                    .frame(minHeight: Em.tapMin)
                     .disabled(tiles == nil)
             }
             if edit.spectralFellBack {
@@ -327,16 +453,17 @@ struct DevelopView: View {
 
     // MARK: Tools
 
-    /// All six tools in one row, each an icon over its name; a dot marks the ones changed.
+    /// Six tools that reflow at accessibility sizes, each an icon over its name; a dot marks the ones changed.
     private func toolBar(_ edit: DevelopModel) -> some View {
-        HStack(spacing: 2) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2),
+                                 count: typeSize.isAccessibilitySize ? 3 : 6), spacing: 2) {
             ForEach(EditTool.allCases, id: \.self) { tool in
                 let on = edit.tool == tool
                 Button { withAnimation(.easeOut(duration: 0.15)) { edit.tool = tool } } label: {
                     VStack(spacing: 3) {
                         Image(systemName: tool.symbol).font(.system(size: 16, weight: .semibold))
                             .frame(height: 20)
-                        Text(tool.rawValue).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                        Text(tool.rawValue).font(.caption2.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.8)
                     }
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .foregroundStyle(on ? Em.onAmber : Em.ink)
@@ -360,7 +487,7 @@ struct DevelopView: View {
 
     @ViewBuilder
     private func toolPane(_ edit: DevelopModel, columns: Int) -> some View {
-        if edit.tool != .film && edit.tool != .lab {
+        if edit.tool != .film {
             ResetRow(tool: edit.tool, changed: edit.isChanged(edit.tool)) { edit.reset(edit.tool) }
                 .id(edit.tool)
         }
@@ -481,15 +608,33 @@ private struct DevelopPhoto: View {
     let compare: Bool
     let edit: DevelopModel
     @State private var zoom: CGFloat = 1
+    @State private var requestedZoom: CGFloat?
 
     var body: some View {
         GeometryReader { geo in
             let a = CGFloat(image.width) / CGFloat(max(image.height, 1))
             let w = min(geo.size.width, geo.size.height * a), h = w / a
             ZStack {
-                ZoomablePhoto(image: image, cornerRadius: Em.radiusMd,
+                ZoomablePhoto(image: image, cornerRadius: 0,
                               onPress: compare ? { edit.setComparing($0) } : nil,
-                              onZoom: { z in if abs(z - zoom) > 0.01 { zoom = z } })
+                              onZoom: { z in if abs(z - zoom) > 0.01 { zoom = z } },
+                              requestedZoom: requestedZoom,
+                              onAdjustment: compare && edit.adjustment != nil ? { delta, width in
+                                  edit.dragAdjustment(delta, width: width)
+                              } : nil)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(caption ?? "Photo")
+                    .accessibilityValue("\(Int(zoom * 100)) percent")
+                    .accessibilityAdjustableAction { direction in
+                        requestedZoom = min(8, max(1, zoom * (direction == .increment ? 2 : 0.5)))
+                    }
+                    .accessibilityActions {
+                        if compare {
+                            Button(edit.isComparing ? "Restore film" : "Show unfiltered") {
+                                edit.setComparing(!edit.isComparing)
+                            }
+                        }
+                    }
                 Color.clear
                     .frame(width: zoom > 1.01 ? geo.size.width : w, height: zoom > 1.01 ? geo.size.height : h)
                     .overlay(alignment: .topLeading) {
@@ -504,8 +649,8 @@ private struct DevelopPhoto: View {
                                 .padding(.horizontal, Em.space3).padding(.vertical, 6)
                                 .background(Em.scrim, in: .capsule)
                                 .padding(Em.space2)
-                        } else if compare {
-                            Text(edit.isComparing ? "No film" : "Hold to compare")
+                        } else if compare && edit.isComparing {
+                            Text("Unfiltered")
                                 .font(Em.label)
                                 .padding(.horizontal, Em.space3).padding(.vertical, 6)
                                 .background(Em.scrim, in: .capsule)
@@ -606,6 +751,26 @@ private struct ResetRow: View {
     }
 }
 
+enum PhotoAdjustment: String {
+    case exposure = "Exposure", contrast = "Contrast", highlights = "Highlights", shadows = "Shadows"
+    case whites = "Whites", blacks = "Blacks", warmth = "Warmth", tint = "Tint"
+    case saturation = "Saturation", vibrance = "Vibrance"
+
+    var key: WritableKeyPath<PhotoEdit, Double>? {
+        switch self {
+        case .contrast: \.contrast
+        case .highlights: \.highlights
+        case .shadows: \.shadows
+        case .whites: \.whites
+        case .blacks: \.blacks
+        case .tint: \.tint
+        case .vibrance: \.vibrance
+        case .saturation: \.saturation
+        case .exposure, .warmth: nil
+        }
+    }
+}
+
 enum EditTool: String, CaseIterable {
     case film = "Film", crop = "Crop", light = "Light", colour = "Colour", effects = "Effects", lab = "Lab"
 
@@ -614,7 +779,7 @@ enum EditTool: String, CaseIterable {
         case .film: "film"
         case .crop: "crop.rotate"
         case .light: "sun.max"
-        case .colour: "paintpalette"
+        case .colour: "circle.hexagongrid"
         case .effects: "sparkle"
         case .lab: "flask"
         }
@@ -727,7 +892,8 @@ final class DevelopModel {
     let shot: Shot
     let catalogue: FilmCatalogue
     private let developer: FilmDeveloper
-    private let saved: Recipe
+    private var saved: Recipe
+    private let didSave: () -> Void
     private(set) var recipe: Recipe
     private(set) var preview: CGImage?
     /// The developed negative (spectral films), for the Duo book and the Lab.
@@ -757,7 +923,8 @@ final class DevelopModel {
     /// One grain pattern for the whole edit, so previews don't shimmer between changes.
     private let grainSeed = UInt32.random(in: .min ... .max)
 
-    init(shot: Shot, developer: FilmDeveloper, catalogue: FilmCatalogue) {
+    init(shot: Shot, developer: FilmDeveloper, catalogue: FilmCatalogue, didSave: @escaping () -> Void) {
+        self.didSave = didSave
         self.shot = shot
         self.developer = developer
         self.catalogue = catalogue
@@ -768,7 +935,8 @@ final class DevelopModel {
     }
 
     var stock: Stock? { catalogue.stock(recipe.film) }
-    var isDirty: Bool { recipe != saved || !shot.isDeveloped }
+    var hasChanges: Bool { recipe != saved }
+    var isDirty: Bool { hasChanges || !shot.isDeveloped }
 
     func setStock(_ stock: Stock) {
         recipe.film = stock.id
@@ -808,9 +976,59 @@ final class DevelopModel {
 
     /// The open tool. The crop tool shows the whole picture with its crop frame over it.
     /// `-EmulsionTool crop` (launch argument) opens on another tool: screenshots and UI checks.
-    var tool = EditTool(rawValue: UserDefaults.standard.string(forKey: "EmulsionTool")?.capitalized ?? "") ?? .film {
-        didSet { if (tool == .crop) != (oldValue == .crop) { requestPreview(immediately: true) } }
+    var tool = EditTool(rawValue: UserDefaults.standard.string(forKey: "EmulsionTool")?.capitalized ?? "") ?? .light {
+        didSet {
+            guard tool != oldValue else { return }
+            adjustmentIndex = 0
+            drag = nil
+            if (tool == .crop) != (oldValue == .crop) { requestPreview(immediately: true) }
+        }
     }
+    var adjustmentIndex = 0
+    private var drag: PhotoAdjustmentDrag?
+    var adjustments: [PhotoAdjustment] {
+        switch tool {
+        case .light: [.exposure, .contrast, .highlights, .shadows, .whites, .blacks]
+        case .colour: [.warmth, .tint, .vibrance, .saturation]
+        default: []
+        }
+    }
+    var adjustment: PhotoAdjustment? {
+        adjustments.indices.contains(adjustmentIndex) ? adjustments[adjustmentIndex] : nil
+    }
+    var adjustmentLimit: Double { adjustment == .exposure ? 2 : 1 }
+    var adjustmentStep: Double { adjustment == .exposure ? 0.1 : 0.01 }
+    var adjustmentValue: Double {
+        guard let adjustment else { return 0 }
+        if let key = adjustment.key { return recipe.edit[keyPath: key] }
+        return adjustment == .exposure ? recipe.exposureEV : recipe.warmth
+    }
+    var adjustmentText: String {
+        adjustment == .exposure ? String(format: "%+.1f EV", adjustmentValue)
+            : String(format: "%+.0f", adjustmentValue * 100)
+    }
+
+    func adjust(_ value: Double) {
+        guard let adjustment, !isSaving, abs(value - adjustmentValue) > 0.0001 else { return }
+        if let key = adjustment.key { setEdit { $0[keyPath: key] = value } }
+        else if adjustment == .exposure { setExposure(value) }
+        else { recipe.warmth = value; requestPreview() }
+    }
+
+    func dragAdjustment(_ delta: CGPoint?, width: CGFloat) {
+        guard let delta, adjustment != nil, !isSaving else { drag = nil; return }
+        if drag == nil {
+            drag = PhotoAdjustmentDrag(vertical: abs(delta.y) > abs(delta.x),
+                                       initialIndex: adjustmentIndex, initialValue: adjustmentValue)
+        }
+        guard let drag else { return }
+        if drag.vertical {
+            adjustmentIndex = drag.index(distance: delta.y, count: adjustments.count)
+        } else {
+            adjust(drag.value(distance: delta.x, width: width, limit: adjustmentLimit, step: adjustmentStep))
+        }
+    }
+
     /// The preview shows the whole (uncropped) picture: what the crop frame is drawn over.
     private(set) var previewIsUncropped = false
 
@@ -879,7 +1097,12 @@ final class DevelopModel {
     func reset(_ tool: EditTool) {
         let n = PhotoEdit.neutral
         switch tool {
-        case .film, .lab: return
+        case .film: return
+        case .lab:
+            recipe.look.printExposureEV = 0
+            recipe.look.yellowCC = 0
+            recipe.look.magentaCC = 0
+            recipe.look.couplers = 1
         case .crop:
             recipe.edit.quarterTurns = 0; recipe.edit.flipped = false; recipe.edit.straighten = 0
             recipe.edit.crop = nil; recipe.edit.cropAspect = nil
@@ -910,7 +1133,7 @@ final class DevelopModel {
             guard let photo = try await developer.neutralPreview(exposureEV: recipe.exposureEV) ?? preview else { return }
             suggestions = try await FilmIntelligence.suggestFilms(for: photo, catalogue: catalogue)
         } catch {
-            message = "Couldn't suggest films: \(error.localizedDescription)"
+            message = "Suggestions unavailable. Choose a film from All films."
         }
     }
 
@@ -923,7 +1146,7 @@ final class DevelopModel {
                 stock: stock, look: recipe.look, defaults: FilmLookDefaults.look(for: stock.id),
                 autoExposure: recipe.autoExposure, exposureEV: recipe.exposureEV, warmth: recipe.warmth)
         } catch {
-            labExplanation = "Couldn't explain: \(error.localizedDescription)"
+            labExplanation = "Explanation unavailable. Try again later."
         }
     }
 
@@ -959,39 +1182,53 @@ final class DevelopModel {
                               recipe.autoExposure ? String(format: " · Lab %+.1f EV", result.meterEV) : "")
                 message = nil
             } catch {
-                message = error.localizedDescription
+                guard !Task.isCancelled else { return }
+                print("Preview failed:", error)
+                message = "Couldn’t preview this edit. Try another film."
             }
         }
     }
 
     /// Full-resolution render over the shot's JPEG, and the recipe beside it.
-    func save() async {
-        guard let stock, !isSaving else { return }
+    @discardableResult
+    func save() async -> Bool {
+        guard let stock, !isSaving else { return false }
         isSaving = true
         defer { isSaving = false }
+        let snapshot = recipe
         do {
-            let result = try await developer.develop(shot.source, stock: stock, settings: recipe.settings(grainSeed: grainSeed))
-            try result.jpeg.write(to: shot.jpeg, options: .atomic)
-            var edited = recipe
+            let result = try await developer.develop(shot.source, stock: stock, settings: snapshot.settings(grainSeed: grainSeed))
+            guard snapshot == recipe, !Task.isCancelled else {
+                message = "The edit changed. Save again."
+                return false
+            }
+            var edited = snapshot
             edited.editedAt = .now
-            try shot.save(edited)
-            message = "Saved"
+            try EditFiles.save(result.jpeg, jpeg: shot.jpeg) { try shot.save(edited) }
+            saved = edited
+            recipe = edited
+            didSave()
+            message = "Saved here"
+            return true
         } catch {
-            message = "Save failed: \(error.localizedDescription)"
+            print("Local save failed:", error)
+            message = "Couldn’t save changes. Check storage and try again."
+            return false
         }
     }
 
-    /// Saves unsaved changes first, then adds the JPEG to the photo library (add-only access).
     func saveToPhotos() async {
-        if isDirty { await save() }
-        guard shot.isDeveloped else { return }
+        guard !isSaving else { return }
+        guard await EditFiles.canExport(needsSave: isDirty, save: { await self.save() },
+                                        isCurrent: { !self.isDirty && self.shot.isDeveloped }) else { return }
         isSaving = true
         defer { isSaving = false }
         do {
             try await PhotoLibrary.add(jpeg: shot.jpeg, capturedAt: recipe.capturedAt)
             message = "Saved to Photos"
         } catch {
-            message = error.localizedDescription
+            print("Photos export failed:", error)
+            message = "Saved here. Check Photos access and try exporting again."
         }
     }
 

@@ -17,3 +17,6 @@ tools/spectral/data/
 m0/luts/
 tools/develop-check/out/
 __pycache__/
+._*
+Emulsion-UI-Refinement-Agent-v2.md
+PROGRESS.md

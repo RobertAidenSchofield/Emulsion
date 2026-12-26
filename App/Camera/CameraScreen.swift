@@ -2,51 +2,81 @@ import AVFoundation
 import AVKit
 import SwiftUI
 
-/// The app: Camera, Shelf and Roll behind one floating tab bar (Emulsion design). The camera
-/// stays mounted so its session and the shelf's live tiles keep running; it pauses its
-/// viewfinder while another tab is showing.
+/// Keep one camera session mounted while browsing photos or choosing film.
 struct RootView: View {
     @State private var model = CameraModel()
     /// `-EmulsionStartTab roll` (launch argument) opens on another tab: screenshots and UI checks.
     @State private var tab = EmTab(rawValue: UserDefaults.standard.string(forKey: "EmulsionStartTab")?.capitalized ?? "") ?? .camera
     @State private var shelfPreviews: ShelfPreviews?
     @State private var liveTiles: LiveTiles?
-    @State private var hidesTabBar = false
+    @State private var hidesNavigation = false
+    @State private var replacement: Stock?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func choose(_ stock: Stock) {
+        if model.bagIDs.contains(stock.id) {
+            model.load(stock)
+            model.clearSuggestions()
+            tab = .camera
+        } else {
+            replacement = stock
+        }
+    }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            CameraScreen(model: model, liveTiles: liveTiles, tab: $tab)
+            CameraScreen(model: model, liveTiles: liveTiles, tab: $tab, choose: choose)
                 .environment(\.colorScheme, .dark)
                 .modifier(FakeScreenSize())
+                .accessibilityHidden(tab != .camera)
+                .allowsHitTesting(tab == .camera)
 
             if tab != .camera {
-                Group {
+                VStack(spacing: 0) {
+                    if !hidesNavigation { CollectionHeader(selection: $tab) }
                     if tab == .shelf, let catalogue = model.catalogue, let previews = shelfPreviews {
                         ShelfView(catalogue: catalogue, bagIDs: model.bagIDs, current: model.stock?.id,
                                   previews: previews, live: liveTiles, embedded: true,
-                                  onAddToBag: { model.addToBag($0, replacing: $1) }) { stock in
-                            withAnimation(.snappy) { model.load(stock) }
-                            tab = .camera
-                        }
+                                  onAddToBag: { model.addToBag($0, replacing: $1); tab = .camera },
+                                  onChoose: choose)
                     } else if tab == .roll {
-                        RollView(model: model, embedded: true)
+                        RollView(model: model, embedded: true, openCamera: { tab = .camera })
                     } else if tab == .library {
                         LibraryView(model: model)
                     }
                 }
-                .safeAreaInset(edge: .bottom) {
-                    if !hidesTabBar { EmTabBar(selection: $tab).padding(.bottom, Em.space2) }
-                }
-                .onPreferenceChange(HidesTabBarKey.self) { hidesTabBar = $0 }
+                .background(Color.black.ignoresSafeArea())
+                .environment(\.colorScheme, .dark)
+                .onPreferenceChange(HidesCollectionHeaderKey.self) { hidesNavigation = $0 }
                 .transition(.opacity)
             }
         }
+        .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .task {
             shelfPreviews = ShelfPreviews(renderer: model.renderer)
             liveTiles = LiveTiles(renderer: model.renderer)
             await model.start()
         }
         .task { await model.pollExposure() }
+        .confirmationDialog("Load \(replacement?.name ?? "film")?",
+                            isPresented: Binding(get: { replacement != nil }, set: { if !$0 { replacement = nil } }),
+                            titleVisibility: .visible, presenting: replacement) { film in
+            if let current = model.stock {
+                Button("Replace \(current.name) and load") { chooseReplacement(film, current) }
+            }
+            ForEach(model.bag.filter { $0.id != model.stock?.id }) { slot in
+                Button("Replace \(slot.name) only") { chooseReplacement(film, slot) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Choose a slot. Only replacing the loaded film changes what you shoot next.")
+        }
+    }
+
+    private func chooseReplacement(_ film: Stock, _ slot: Stock) {
+        model.addToBag(film, replacing: slot.id)
+        model.clearSuggestions()
+        tab = .camera
     }
 }
 
@@ -54,10 +84,14 @@ struct CameraScreen: View {
     @Bindable var model: CameraModel
     let liveTiles: LiveTiles?
     @Binding var tab: EmTab
+    let choose: (Stock) -> Void
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
     @State private var lastThumbnail: CGImage?
     @State private var showingDebug = false
-    /// Height of the single-display controls, to know how far they overlap the viewfinder.
-    @State private var controlsHeight: CGFloat = 0
+    @State private var filmsOpen = UserDefaults.standard.bool(forKey: "EmulsionShowFilms")
+    @AppStorage("showThirds") private var showThirds = false
+    @AppStorage("showLevel") private var showLevel = false
     /// Where the last tap-to-focus landed, in viewfinder points; its id restarts the reticle animation.
     @State private var focusTap: (point: CGPoint, id: Int)?
     /// The exposure when an up/down drag on the viewfinder began; nil when not dragging.
@@ -140,6 +174,12 @@ struct CameraScreen: View {
         }
         .background(Em.bg.ignoresSafeArea())
         .foregroundStyle(Em.ink)
+        .onChange(of: phase == .active && tab == .camera, initial: true) { _, visible in
+            if !visible { compareWhileHeld(false) }
+            model.setCameraVisible(visible)
+        }
+        .onDisappear { compareWhileHeld(false); model.setCameraVisible(false) }
+        .onChange(of: model.isManual) { _, _ in if !model.isManual || dial == .bias { dial = nil } }
         .background(HingeReader { model.hingeChanged($0, angle: $1) })
         .sensoryFeedback(.selection, trigger: model.stock?.id)
         // Camera Control (iPhone 16 and later) and the volume buttons: a full press takes the picture.
@@ -159,7 +199,8 @@ struct CameraScreen: View {
         }
         .task(id: "\(model.lastShot?.path ?? "")|\(model.rollVersion)") {
             if let newest = RollStore.shots().first {
-                lastThumbnail = await Thumbnails.load(newest.isDeveloped ? newest.jpeg : newest.dng, maxPixels: 160)
+                let loaded = await Thumbnails.load(newest.isDeveloped ? newest.jpeg : newest.dng, maxPixels: 160)
+                if !Task.isCancelled { lastThumbnail = loaded }
             } else {
                 lastThumbnail = nil
             }
@@ -168,54 +209,189 @@ struct CameraScreen: View {
 
     // MARK: Layouts
 
-    /// Page 1: one display upright (iPhone Duo's outer display, other iPhones): the wide layout's
-    /// columns laid across. The settings run along the picture's top edge and flash · lenses ·
-    /// flip along its lower edge; under it come the films (or the dial being set), then roll ·
-    /// shutter · exposure. The picture is always full width, never shrunk to make room: the
-    /// controls sit below it when they fit and float over its lower edge (on a scrim) when they
-    /// don't. Wider than tall (the inner display open flat, a phone on its side): the wide layout.
     @ViewBuilder private func singleDisplay(size: CGSize) -> some View {
         if size.width > size.height {
             wideLayout(size: size)
         } else {
-            // A small margin keeps the picture's corners (and the controls in them) off the
-            // display's rounded corners.
-            let margin = Em.space2
-            let pictureHeight = (size.width - 2 * margin) / model.effectiveAspect.portraitRatio + margin
-            let overlap = max(0, pictureHeight + controlsHeight - size.height)
-            ZStack(alignment: .bottom) {
-                VStack(spacing: 0) {
-                    viewfinder(chrome: true, bottomInset: overlap)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, margin)
-                        .padding(.top, margin)
-                    Spacer(minLength: 0)
-                }
-                VStack(spacing: Em.space3) {
-                    statusLine
-                    suggestionPanel
-                    filmsOrDial(.horizontal, thickness: 64)
-                        .frame(height: 64)
-                    shutterGroup(.horizontal)
-                }
-                .fixedSize(horizontal: false, vertical: true)   // its natural height, however much room the ZStack offers
-                .padding(.horizontal, Em.space4)
-                .padding(.top, overlap > 0 ? Em.space6 : Em.space2)
-                .padding(.bottom, Em.space2)
-                .background {
-                    if overlap > 0 {
-                        LinearGradient(stops: [.init(color: Em.bg.opacity(0), location: 0),
-                                               .init(color: Em.bg.opacity(0.7), location: 0.35),
-                                               .init(color: Em.bg.opacity(0.85), location: 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                            .clipShape(.rect(bottomLeadingRadius: Em.radiusLg, bottomTrailingRadius: Em.radiusLg))
-                            .allowsHitTesting(false)
+            VStack(spacing: 0) {
+                cameraBar
+                viewfinder()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay {
+                        VStack(spacing: 10) {
+                            statusLine
+                            suggestionPanel
+                        }
+                        .padding(.horizontal, 20)
                     }
+                    .overlay(alignment: .bottom) {
+                        if !model.isFront, let lenses = model.info?.lenses, lenses.count > 1 {
+                            HStack(spacing: 0) {
+                                ForEach(lenses, id: \.self) { lens in lensButton(lens, onPicture: true) }
+                            }
+                            .background(Em.scrim, in: .capsule)
+                            .padding(.bottom, 8)
+                        }
+                    }
+                if filmsOpen {
+                    quickFilms
+                        .frame(height: min(148, max(108, size.height * 0.18)))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else {
+                    shootingControls
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+                HStack {
+                    rollButton.frame(width: 60)
+                    Spacer()
+                    shutter
+                    Spacer()
+                    Group {
+                        if filmsOpen {
+                            Button { tab = .shelf } label: {
+                                Image(systemName: "square.grid.2x2").font(.title2)
+                                    .frame(width: 48, height: 48)
+                            }
+                            .accessibilityLabel("All films")
+                        } else {
+                            flipButton(onPicture: false)
+                        }
+                    }
+                    .frame(width: 60)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 22)
+                .frame(height: 92)
+                .background(Color.black)
             }
-            .animation(.snappy(duration: 0.25), value: dial)
+            .background(Color.black.ignoresSafeArea())
+            .onChange(of: tab) { _, new in if new == .camera { filmsOpen = false } }
+            .onChange(of: filmsOpen) { _, shown in if shown { dial = nil } }
         }
+    }
+
+    private var cameraBar: some View {
+        HStack(spacing: 0) {
+            flashButton(onPicture: false)
+            Spacer()
+            rawBadge
+            Spacer()
+            Button {
+                model.setManual(!model.isManual)
+                dial = model.isManual ? .iso : nil
+                filmsOpen = false
+            } label: {
+                Text(model.isManual ? "M" : "A").font(.headline)
+                    .foregroundStyle(model.isManual ? Em.amber : Em.ink)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(model.isManual ? "Manual exposure" : "Auto exposure")
+            .accessibilityHint("Switch exposure mode")
+            Spacer()
+            settingsMenu()
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, min(64, max(0, occlusions.filter { $0.minY < 44 }.map(\.maxY).max() ?? 0)))
+        .overlay(alignment: .topTrailing) {
+            if model.selfTimer > 0 {
+                Text("\(model.selfTimer)s").font(.caption2.bold()).foregroundStyle(Em.amber)
+                    .padding(.trailing, 6).allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder private var shootingControls: some View {
+        if model.isManual || dial == .iso || dial == .shutter {
+            HStack(spacing: 0) {
+                Button("ISO \(isoText)") { openManualDial(.iso) }
+                    .foregroundStyle(dial == .iso ? Em.amber : Em.ink).frame(minHeight: 44)
+                Spacer()
+                Text("M \(meterText)").foregroundStyle(Em.inkMuted)
+                Spacer()
+                Button(shutterValueText) { openManualDial(.shutter) }
+                    .foregroundStyle(dial == .shutter ? Em.amber : Em.ink).frame(minWidth: 44, minHeight: 44)
+                Spacer()
+                Button { toggleFilms(true) } label: { Image(systemName: "film").frame(width: 44, height: 44) }
+                    .accessibilityLabel("Choose film")
+            }
+            .font(.subheadline.monospacedDigit()).padding(.horizontal, 18)
+            if let dial {
+                self.dial(for: dial, axis: .horizontal).frame(height: 50).padding(.horizontal, 20)
+            } else { filmSelector }
+        } else {
+            AdjustmentScale(value: Double(model.exposureBias), limit: 2, step: 0.1,
+                            label: "Exposure compensation", readout: evText, fixed: true) {
+                model.exposureBias = Float($0)
+            }
+            .padding(.horizontal, 20)
+            filmSelector
+        }
+    }
+
+    private func toggleFilms(_ open: Bool) {
+        compareWhileHeld(false)
+        withAnimation(.easeInOut(duration: 0.2)) { filmsOpen = open }
+    }
+
+    private var filmSelector: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "film").foregroundStyle(Em.amber)
+            Text(model.stock?.shortName ?? "Films").font(.body.weight(.medium)).lineLimit(1)
+            Image(systemName: "chevron.up").font(.caption)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(.rect)
+        .onTapGesture { toggleFilms(true) }
+        .onLongPressGesture(minimumDuration: 0.3, perform: {}, onPressingChanged: compareWhileHeld)
+        .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { if $0.translation.height < -12 { toggleFilms(true) } })
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Film, \(model.stock?.name ?? "none")")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { toggleFilms(true) }
+        .accessibilityAction(named: "All films") { tab = .shelf }
+        .accessibilityAction(named: model.isComparing ? "Restore film" : "Show unfiltered") { model.isComparing.toggle() }
+    }
+
+    private var quickFilms: some View {
+        GeometryReader { geo in
+            let width = (geo.size.width - 32) / 3
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(model.bag) { film in
+                            let active = film.id == model.stock?.id
+                            Button {
+                                model.load(film)
+                                toggleFilms(false)
+                            } label: {
+                                VStack(spacing: 5) {
+                                    swatch(film)
+                                        .frame(width: width, height: max(44, geo.size.height - 46))
+                                        .background(Em.surfaceRaised).clipped()
+                                    Text(film.shortName).font(.subheadline).lineLimit(1).minimumScaleFactor(0.65)
+                                    Rectangle().fill(active ? Em.amber : .clear).frame(height: 2)
+                                }
+                                .frame(width: width)
+                            }
+                            .buttonStyle(.plain)
+                            .id(film.id)
+                            .accessibilityLabel(film.name)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                        }
+                    }
+                    .scrollTargetLayout()
+                    .padding(.horizontal, 8)
+                }
+                .scrollTargetBehavior(.viewAligned)
+                .onChange(of: model.stock?.id, initial: true) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in
+            if drag.translation.height > max(25, abs(drag.translation.width)) { toggleFilms(false) }
+        })
+        .accessibilityAction(.escape) { toggleFilms(false) }
     }
 
     /// Page 5: inner display folded across (waist-level when half-open). The top page is the
@@ -324,11 +500,7 @@ struct CameraScreen: View {
 
     // MARK: Pieces
 
-    /// - Parameter chrome: the settings along the top edge and the lenses along the lower one
-    ///   (a phone's layout; the others have them beside the picture).
-    /// - Parameter bottomInset: how much of the picture's lower edge the controls cover; its
-    ///   lenses move up above them.
-    private func viewfinder(chrome: Bool = false, bottomInset: CGFloat = 0) -> some View {
+    private func viewfinder() -> some View {
         ZStack {
             if let renderer = model.renderer {
                 MetalViewfinder(
@@ -364,21 +536,14 @@ struct CameraScreen: View {
                     LinearKeyframe(0, duration: 0.2)
                 }
                 .allowsHitTesting(false)
-            DashedThirds()
-            if !model.isFront && !model.rearFacesUser {
+            if showThirds { DashedThirds() }
+            if showLevel && !model.isFront && !model.rearFacesUser {
                 LevelIndicator(captureAngle: model.captureRotationAngle, previewAngle: model.previewRotationAngle,
                                portraitAngle: model.portraitRotationAngle)
             }
 
             let clear = chromeClearance
             VStack(spacing: Em.space2) {
-                if chrome {
-                    settingsGroup(.horizontal)
-                        .padding(.horizontal, Em.space1)
-                        .background(Em.scrim, in: .rect(cornerRadius: Em.radiusMd))
-                        .padding(.leading, clear.topLeading)
-                        .padding(.trailing, clear.topTrailing)
-                }
                 if model.isLocked {
                     LockBanner().transition(.opacity)
                 }
@@ -386,19 +551,14 @@ struct CameraScreen: View {
                 if model.rearFacesUser {
                     HStack { Spacer(); Text("Selfie").emEdge(Em.ink).padding(6).background(Em.scrim, in: .capsule) }
                 }
-                if chrome {
-                    lensGroup(.horizontal)
-                        .padding(.leading, clear.bottomLeading)
-                        .padding(.trailing, clear.bottomTrailing)
-                }
             }
-            .padding(.horizontal, chrome ? Em.space3 : Em.space4)
+            .padding(.horizontal, Em.space4)
             .padding(.vertical, Em.space3)
             .padding(.top, clear.top)
-            .padding(.bottom, max(bottomInset, clear.bottom))
+            .padding(.bottom, clear.bottom)
 
             if let n = model.countdown {
-                Text("\(n)").font(.system(size: 120, weight: .bold, design: .rounded)).shadow(radius: 10)
+                Text("\(n)").accessibilityLabel("Timer, \(n) seconds remaining").font(.system(size: 120, weight: .bold, design: .rounded)).shadow(radius: 10)
             }
             if model.isComparing {
                 Text("No film").emEdge(Em.ink).padding(8).background(Em.scrim, in: .capsule)
@@ -412,8 +572,7 @@ struct CameraScreen: View {
         }
         .aspectRatio(model.effectiveAspect.portraitRatio, contentMode: .fit)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { viewfinderFrame = $0 }
-        .clipShape(.rect(cornerRadius: Em.radiusLg))
-        .overlay(RoundedRectangle(cornerRadius: Em.radiusLg).strokeBorder(Em.line, lineWidth: 1))
+        .clipped()
         .animation(.easeOut(duration: 0.2), value: model.isLocked)
         .animation(.snappy(duration: 0.25), value: model.effectiveAspect)
         .accessibilityHint("Tap to focus; touch and hold to lock focus and exposure; swipe to change roll")
@@ -446,6 +605,10 @@ struct CameraScreen: View {
             },
             onExposureDragBegan: { exposureDragStart = model.exposureBias },
             onSwipe: { t in
+                if abs(t.height) > max(35, abs(t.width)), viewfinderFrame.width <= viewfinderFrame.height {
+                    toggleFilms(t.height < 0)
+                    return
+                }
                 guard abs(t.width) > 60, abs(t.width) > abs(t.height) * 1.5 else { return }
                 withAnimation(.snappy) { model.selectStock(offset: t.width < 0 ? 1 : -1) }
             },
@@ -479,22 +642,17 @@ struct CameraScreen: View {
         return abs(offset) < 0.05 ? "0.0" : String(format: "%+.1f", offset).replacingOccurrences(of: "-", with: "−")
     }
 
-    /// Tap to switch RAW format; touch and hold for the debug overlay.
-    private var rawBadge: some View {
-        let canSwitch = !model.isFront && model.availableKinds.count > 1
-        return Text(model.isFront ? "HEIF" : (model.rawKind == .proRAW ? "ProRAW" : "RAW"))
-            .emEdge(canSwitch ? Em.ink : Em.inkMuted)
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Em.scrim, in: .capsule)
-            .frame(minHeight: Em.tapMin)
-            .contentShape(.rect)
-            .onTapGesture { if canSwitch { switchRawKind() } }
-            .onLongPressGesture { showingDebug.toggle() }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(model.isFront ? "HEIF" : (model.rawKind == .proRAW ? "Apple ProRAW" : "Bayer RAW"))
-            .accessibilityHint(canSwitch ? "Switch RAW format" : "")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if canSwitch { switchRawKind() } }
+    @ViewBuilder private var rawBadge: some View {
+        let title = model.isFront ? "HEIF" : (model.availableKinds.isEmpty ? "—" : (model.rawKind == .proRAW ? "ProRAW" : "RAW"))
+        let label = Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Em.ink).lineLimit(1).minimumScaleFactor(0.4).padding(.horizontal, 8).padding(.vertical, 6)
+            .frame(minWidth: Em.tapMin, minHeight: Em.tapMin).contentShape(.rect)
+        if !model.isFront && model.availableKinds.count > 1 {
+            Button(action: switchRawKind) { label }.buttonStyle(.plain)
+                .accessibilityLabel("Format, \(title)")
+                .accessibilityHint("Switch to \(model.rawKind == .proRAW ? "Bayer RAW" : "Apple ProRAW")")
+        } else {
+            label.accessibilityLabel(title == "—" ? "Format unavailable" : "Format, \(title)")
+        }
     }
 
     private func switchRawKind() {
@@ -502,10 +660,30 @@ struct CameraScreen: View {
         if let i = kinds.firstIndex(of: model.rawKind) { model.rawKind = kinds[(i + 1) % kinds.count] }
     }
 
-    /// Errors, and the M2 debug overlay (long-press the frame counter).
+    /// Errors and debug-only camera details.
     @ViewBuilder private var statusLine: some View {
+        if case .starting = model.status {
+            ProgressView("Preparing camera")
+        }
         if case .failed(let message) = model.status {
-            Text(message).font(Em.callout).foregroundStyle(Em.danger).multilineTextAlignment(.center)
+            Label(message, systemImage: "exclamationmark.circle").font(Em.callout)
+                .padding(6).background(Em.surface, in: .rect(cornerRadius: Em.radiusSm))
+            if !model.accessDenied && model.info == nil {
+                Button("Open Library") { tab = .library }.buttonStyle(EmButtonStyle(kind: .standard))
+            }
+            if model.accessDenied, let url = URL(string: UIApplication.openSettingsURLString) {
+                Button("Open Settings") { openURL(url) }.buttonStyle(EmButtonStyle(kind: .standard))
+            }
+        }
+        if let pending = model.filmRequests.pending {
+            HStack {
+                ProgressView("Preparing \(model.catalogue?.stock(pending.target)?.name ?? "film")")
+                if let current = model.stock, model.luts[current] != nil {
+                    Button("Cancel") { model.cancelFilmRequest() }.frame(minHeight: Em.tapMin)
+                }
+            }
+        } else if model.filmRequests.failed != nil {
+            Button("Film unavailable. Retry") { model.retryFilm() }.buttonStyle(EmButtonStyle(kind: .standard))
         }
         if showingDebug, let renderer = model.renderer, let info = model.info {
             ViewfinderStatsView(renderer: renderer, info: info, startup: model.startup, launchTime: model.launchTime)
@@ -540,8 +718,7 @@ struct CameraScreen: View {
                 ForEach(model.suggestions) { suggestion in
                     if let stock = model.catalogue?.stock(suggestion.stockID) {
                         Button {
-                            withAnimation(.snappy) { model.load(stock) }
-                            model.clearSuggestions()
+                            choose(stock)
                         } label: {
                             HStack(spacing: Em.space3) {
                                 swatch(stock).frame(width: 36, height: 36).clipShape(.circle)
@@ -576,35 +753,39 @@ struct CameraScreen: View {
     }
 
     private var shutter: some View {
-        EmShutter(busy: model.isCapturing || model.countdown != nil) { Task { await model.shutterPressed() } }
-            .disabled(!(model.info.map { $0.isFront || $0.availableKinds.contains(model.rawKind) } ?? false))
+        EmShutter(busy: model.isCapturing, cancel: model.countdown != nil) { Task { await model.shutterPressed() } }
+            .disabled(model.countdown == nil && !model.canShoot)
+    }
+
+    private var latestPending: Bool {
+        guard let url = model.lastShot else { return false }
+        return model.pendingFrames.contains(Shot(dng: url).id)
     }
 
     private var rollButton: some View {
         Button { tab = .roll } label: {
             Group {
                 if let image = lastThumbnail { Image(decorative: image, scale: 1).resizable().scaledToFill() }
-                else { Em.surfaceRaised }
+                else { Image(systemName: "photo.on.rectangle").font(.title2).frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
-            .frame(width: 52, height: 52)
+            .frame(width: 48, height: 48)
             .clipShape(.rect(cornerRadius: Em.radiusSm))
-            .overlay(RoundedRectangle(cornerRadius: Em.radiusSm).strokeBorder(Em.lineStrong, lineWidth: 1))
-            .overlay { if model.developing > 0 { ProgressView().tint(Em.ink) } }
+            .overlay(RoundedRectangle(cornerRadius: Em.radiusSm).strokeBorder(lastThumbnail == nil ? .clear : Em.lineStrong, lineWidth: 1))
+            .overlay { if latestPending { ProgressView().tint(.white).padding(4).background(.black.opacity(0.8), in: .circle) } }
         }
         .accessibilityLabel("Roll")
-        .accessibilityValue(model.developing > 0 ? "Developing" : "")
+        .accessibilityValue("Frame \(model.frameCounter.next) of \(model.frameCounter.capacity)" + (latestPending ? ", developing" : ""))
     }
 
     // MARK: Control groups (every layout)
 
-    /// MENU, the picture's shape, AUTO / MANUAL, ISO and shutter speed: spaced down a column, or
-    /// across the top of a phone's picture (`.horizontal`: smaller, on a scrim).
+    /// Dedicated exposure column on wide and folded screens.
     private func settingsGroup(_ axis: Axis) -> some View {
         let compact = axis == .horizontal
         let layout = compact ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
         return layout {
             Spacer(minLength: 0)
-            settingsMenu(compact: compact)
+            settingsMenu()
             Spacer(minLength: 0)
             Button { withAnimation(.snappy(duration: 0.25)) { model.cycleAspect() } } label: {
                 Text(model.effectiveAspect.rawValue)
@@ -632,14 +813,14 @@ struct CameraScreen: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("ISO \(isoText)")
-            .accessibilityHint("Set the ISO by hand")
+            .accessibilityHint(model.isManual ? "Adjust ISO" : "Switch to manual exposure and adjust ISO")
             Spacer(minLength: 0)
             Button { openManualDial(.shutter) } label: {
                 SideReadout(title: "SS", value: shutterValueText, active: dial == .shutter, dimmed: model.readout == nil, compact: compact)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Shutter speed \(shutterValueText)")
-            .accessibilityHint("Set the shutter speed by hand")
+            .accessibilityHint(model.isManual ? "Adjust shutter speed" : "Switch to manual exposure and adjust shutter speed")
             Spacer(minLength: 0)
         }
     }
@@ -665,9 +846,14 @@ struct CameraScreen: View {
     }
 
     /// The settings that don't need to be at hand while shooting, and the other places.
-    private func settingsMenu(compact: Bool) -> some View {
+    private func settingsMenu() -> some View {
         Menu {
+            #if DEBUG
+            Button("Toggle diagnostics") { showingDebug.toggle() }
+            #endif
             Section("Camera") {
+                Toggle("Grid", isOn: $showThirds)
+                Toggle("Level", isOn: $showLevel)
                 if !model.isFront, model.availableKinds.count > 1 {
                     Picker("RAW format", selection: $model.rawKind) {
                         ForEach(model.availableKinds, id: \.self) { kind in
@@ -707,18 +893,13 @@ struct CameraScreen: View {
             Section {
                 Button("Library", systemImage: "photo.on.rectangle") { tab = .library }
                 Button("Roll", systemImage: "film") { tab = .roll }
-                Button("Shelf", systemImage: "square.grid.2x2") { tab = .shelf }
+                Button("All films", systemImage: "square.grid.2x2") { tab = .shelf }
             }
-            Button(showingDebug ? "Hide camera details" : "Camera details", systemImage: "info.circle") { showingDebug.toggle() }
         } label: {
-            Text("MENU")
-                .font(.system(size: compact ? 15 : 17, weight: .medium).width(.condensed))
-                .tracking(1)
-                .foregroundStyle(Em.amber)
-                .frame(minWidth: compact ? 52 : 72, minHeight: Em.tapMin)
-                .contentShape(.rect)
+            Image(systemName: "slider.horizontal.3").font(.title3).foregroundStyle(Em.ink)
+                .frame(width: 44, height: 44).contentShape(.rect)
         }
-        .accessibilityLabel("Menu")
+        .accessibilityLabel("Camera settings")
     }
 
     /// Flip, the lenses and flash. Down a column: flip at the top, the longest lens above, flash
@@ -761,7 +942,7 @@ struct CameraScreen: View {
                 .foregroundStyle(onPicture && on ? Em.amber : Em.ink)
                 .frame(width: size, height: size)
                 .background(onPicture ? Color.black.opacity(0.45) : (on ? Em.surfaceRaised : .clear), in: .circle)
-                .frame(width: onPicture ? 40 : 48, height: onPicture ? Em.tapMin : 48)
+                .frame(width: onPicture ? Em.tapMin : 48, height: onPicture ? Em.tapMin : 48)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -858,13 +1039,19 @@ struct CameraScreen: View {
             tile
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(model.isComparing ? Em.amber : .clear, lineWidth: 2))
                 .onLongPressGesture(minimumDuration: 0.3, perform: {}, onPressingChanged: compareWhileHeld)
+                .onTapGesture {
+                    if model.filmRequests.pending != nil && model.luts[stock] != nil { model.cancelFilmRequest() }
+                }
                 .id(stock.id)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(stock.name)\(stock.isSpectral ? ", spectral" : ""), loaded")
-                .accessibilityHint("Touch and hold to see the scene without film")
+                .accessibilityValue(model.isComparing ? "Unfiltered" : "Film applied")
+                .accessibilityAction(named: model.isComparing ? "Restore film" : "Show unfiltered") {
+                    model.isComparing.toggle()
+                }
                 .accessibilityAddTraits(.isSelected)
         } else {
-            Button { withAnimation(.snappy) { model.stockIndex = index } } label: { tile }
+            Button { withAnimation(.snappy) { model.load(stock) } } label: { tile }
                 .buttonStyle(.plain)
                 .id(stock.id)
                 .accessibilityLabel("Load \(stock.name)" + (stock.isSpectral ? ", spectral" : ""))
@@ -988,7 +1175,7 @@ struct CameraScreen: View {
                     Text(model.isManual ? meterText : biasText)
                         .font(.system(size: compact ? 17 : 20, weight: .medium).width(.condensed).monospacedDigit())
                     if model.isManual {
-                        Text("METER").font(.system(size: compact ? 9 : 10, weight: .semibold).width(.condensed)).tracking(1)
+                        Text("METER").font(Em.edge).tracking(1)
                     }
                 }
                 .foregroundStyle(dial == .bias ? Em.onAmber : Em.amber)
@@ -998,6 +1185,8 @@ struct CameraScreen: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(model.isManual ? "Meter, \(meterText) stops" : "Exposure compensation, \(evText)")
+            .disabled(model.isManual)
+            .accessibilityRemoveTraits(model.isManual ? .isButton : [])
             .accessibilityHint(model.isManual ? "" : "Opens the exposure dial")
 
             rawBadge.frame(maxWidth: .infinity, minHeight: compact ? Em.tapMin : 52)
@@ -1011,7 +1200,10 @@ struct CameraScreen: View {
         rollButton
             .overlay(alignment: .bottom) {
                 let c = model.frameCounter
-                Text("\(c.next)/\(c.capacity)").emEdge(Em.ink)
+                Text("\(c.next)/\(c.capacity)").font(Em.edge).foregroundStyle(Em.ink)
+                    .lineLimit(1).minimumScaleFactor(0.5)
+                    .frame(maxWidth: 72)
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 5).padding(.vertical, 2)
                     .background(Em.scrim, in: .capsule)
                     .offset(y: 8)
@@ -1037,7 +1229,7 @@ struct CameraScreen: View {
                 .padding(.horizontal, Em.space2)
                 .frame(maxWidth: .infinity)
         }
-        .frame(height: 38)
+        .frame(height: Em.tapMin)
         .background(.white)
         .clipShape(.capsule)
         .overlay(Capsule().strokeBorder(model.isComparing ? Em.amber : .clear, lineWidth: 2))
@@ -1046,7 +1238,10 @@ struct CameraScreen: View {
         .onLongPressGesture(minimumDuration: 0.3, perform: {}, onPressingChanged: compareWhileHeld)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Film, \(model.stock?.name ?? "none")")
-        .accessibilityHint("Touch and hold to see the scene without film")
+        .accessibilityValue(model.isComparing ? "Unfiltered" : "Film applied")
+        .accessibilityAction(named: model.isComparing ? "Restore film" : "Show unfiltered") {
+            model.isComparing.toggle()
+        }
     }
 
     /// The fold, labelled with the hinge angle (and waist-level when it's half open).

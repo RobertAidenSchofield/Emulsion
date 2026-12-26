@@ -11,6 +11,8 @@ struct LibraryView: View {
     @State private var shots: [Shot] = []
     @State private var path: [Shot] = []
     @State private var loupe: Shot?
+    @State private var session = EditSession()
+    @State private var selectedID: String?
     @State private var picked: [PhotosPickerItem] = []
     @State private var showingFiles = false
     /// The Photos picker, presented from the screen: a PhotosPicker inside the Import menu goes
@@ -26,10 +28,13 @@ struct LibraryView: View {
             Group {
                 if let d = bookFold {
                     HStack(spacing: 0) {
-                        NavigationStack { grid(onOpen: { loupe = $0 }) }.frame(width: d.minX)
+                        NavigationStack { grid(onOpen: { shot in
+                            guard shot != loupe else { return }
+                            session.leave { loupe = shot; selectedID = shot.id }
+                        }) }.frame(width: d.minX)
                         Em.line.frame(width: max(d.width, 1))
                         NavigationStack {
-                            if let loupe { DevelopView(shot: loupe, model: model).id(loupe.id) }
+                            if let loupe { DevelopView(shot: loupe, model: model, session: session, closePane: { self.loupe = nil }).id(loupe.id) }
                             else { ContentUnavailableView("Pick a photo", systemImage: "photo",
                                                          description: Text("It opens here to edit.")) }
                         }
@@ -37,8 +42,8 @@ struct LibraryView: View {
                     }
                 } else {
                     NavigationStack(path: $path) {
-                        grid(onOpen: { path.append($0) })
-                            .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model) }
+                        grid(onOpen: { selectedID = $0.id; path.append($0) })
+                            .navigationDestination(for: Shot.self) { DevelopView(shot: $0, model: model, session: session) }
                     }
                 }
             }
@@ -48,8 +53,12 @@ struct LibraryView: View {
                     path.removeAll()
                 } else if !isBook, let active = loupe, path.isEmpty {
                     path = [active]
+                    loupe = nil
                 }
             }
+        }
+        .onChange(of: path) { _, new in
+            if new.isEmpty && loupe == nil { session.close {} }
         }
         .task(id: model.rollVersion) {
             shots = LibraryStore.shots()
@@ -67,7 +76,8 @@ struct LibraryView: View {
         .fileImporter(isPresented: $showingFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
             switch result {
             case .success(let urls): importFiles(urls)
-            case .failure(let error): failure = error.localizedDescription
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { failure = "Check access to the file and try again." }
             }
         }
     }
@@ -76,14 +86,15 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Em.space4) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Library").font(Em.display)
+                    if !shots.isEmpty { Text("\(shots.count) imported").font(.subheadline).foregroundStyle(Em.inkMuted) }
                     Spacer()
-                    importMenu
+                    if !shots.isEmpty { importMenu }
                 }
                 .padding(.top, Em.space2)
-                Text(shots.isEmpty ? "Photos you import are developed through a film, then yours to edit."
-                                   : "\(shots.count) photo\(shots.count == 1 ? "" : "s") · tap one to edit")
-                    .emEdge()
+                if shots.isEmpty {
+                    Text("Import from Photos or Files to apply a film. Camera shots are in Roll.")
+                        .font(Em.callout).foregroundStyle(Em.inkMuted)
+                }
                 if importing > 0 {
                     HStack(spacing: Em.space2) {
                         ProgressView().tint(Em.ink)
@@ -105,19 +116,22 @@ struct LibraryView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, Em.space8)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: Em.space3)], spacing: Em.space3) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
                         ForEach(shots) { shot in
                             Button { onOpen(shot) } label: {
-                                ShotThumbnail(shot: shot, version: model.rollVersion)
+                                ShotThumbnail(shot: shot, version: model.rollVersion, pending: model.pendingFrames.contains(shot.id))
+                                    .overlay(RoundedRectangle(cornerRadius: Em.radiusSm).strokeBorder(selectedID == shot.id ? Em.amber : .clear, lineWidth: 2))
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button("Delete", systemImage: "trash", role: .destructive) {
+                                    guard session.draft?.shot != shot else { return }
                                     try? LibraryStore.delete(shot)
                                     shots = LibraryStore.shots()
                                 }
+                                .disabled(session.draft?.shot == shot)
                             }
-                            .accessibilityLabel("Photo\(shot.isDeveloped ? "" : ", developing")")
+                            .accessibilityLabel("Photo\(shot.isDeveloped ? "" : (model.pendingFrames.contains(shot.id) ? ", developing" : ", needs development"))")
                             .accessibilityHint("Edit")
                         }
                     }
@@ -126,7 +140,7 @@ struct LibraryView: View {
             .padding(.horizontal, Em.space4)
             .padding(.bottom, Em.space8)
         }
-        .background(Em.bg)
+        .background(Color.black)
         .foregroundStyle(Em.ink)
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -138,10 +152,8 @@ struct LibraryView: View {
         } label: {
             Label("Import", systemImage: "plus")
                 .font(Em.headline)
-                .foregroundStyle(Em.onAmber)
-                .padding(.horizontal, Em.space4)
-                .frame(minHeight: 36)
-                .background(Em.amber, in: .capsule)
+                .foregroundStyle(Em.amber)
+                .frame(minHeight: Em.tapMin)
         }
         .accessibilityLabel("Import photos")
     }

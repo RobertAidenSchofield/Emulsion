@@ -81,7 +81,7 @@ color: #0e0e10;
 | --- | --- | --- | --- |
 | `--bg` | #0e0e10 | #f6f4f0 | App background behind everything; the viewfinder sits on it in the camera. |
 | `--line` | #2e2e33 | #ddd8cf | Hairline dividers only; never the sole edge of a control. |
-| `--line-strong` | #6b6870 | #8c867d | Borders of controls and unselected tiles (3:1 on bg and surface). |
+| `--line-strong` | #706d75 | #8c867d | Borders of controls and unselected tiles (3:1 on bg and surface). |
 | `--amber` | #ffa630 | #a85400 | The one accent: shutter ring, selected roll, active tab, slider fill, focus ring. Text in amber only on bg or surface. |
 | `--amber-soft` | #3a2a12 | #fbe7cc | Selected-state tint behind a chip or tile; pair with amber-ink text. |
 | `--amber-ink` | #ffa630 | #7a3e00 | Text on amber-soft. |

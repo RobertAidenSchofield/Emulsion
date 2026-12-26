@@ -4,7 +4,7 @@
   --surface: #18181b; /* Sheets, cards, the shelf and develop panels. */
   --surface-raised: #232327; /* Controls at rest: chips, sliders' track area, segmented control background. */
   --line: #2e2e33; /* Hairline dividers only; never the sole edge of a control. */
-  --line-strong: #6b6870; /* Borders of controls and unselected tiles (3:1 on bg and surface). */
+  --line-strong: #706d75; /* Borders of controls and unselected tiles (3:1 on bg and surface). */
   --ink: #f4f2ee; /* Primary text and icons on bg, surface and surface-raised. */
   --ink-muted: #a3a0a8; /* Secondary text: stock descriptions, captions, inactive tab labels, on bg/surface/surface-raised. */
   --amber: #ffa630; /* The one accent: shutter ring, selected roll, active tab, slider fill, focus ring. Text in amber only on bg or surface. */

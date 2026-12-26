@@ -9,7 +9,7 @@ enum Em {
     static let surface = color(0x18181b, 0xffffff)
     static let surfaceRaised = color(0x232327, 0xefece6)
     static let line = color(0x2e2e33, 0xddd8cf)
-    static let lineStrong = color(0x6b6870, 0x8c867d)
+    static let lineStrong = color(0x706d75, 0x8c867d)
     static let ink = color(0xf4f2ee, 0x16151a)
     static let inkMuted = color(0xa3a0a8, 0x5e5a63)
     static let amber = color(0xffa630, 0xa85400)
@@ -72,10 +72,10 @@ extension View {
 // MARK: Shutter
 
 /// The Camera app's shutter: a 76 pt white ring, a dark gap, a white disc. Pressed: the disc
-/// shrinks a little, with a medium haptic. Busy (saving the RAW): the disc greys, still tappable
-/// for the next frame.
+/// shrinks a little, with a medium haptic. The disc dims during capture. A running timer stays cancellable.
 struct EmShutter: View {
     var busy = false
+    var cancel = false
     let action: () -> Void
 
     var body: some View {
@@ -84,11 +84,12 @@ struct EmShutter: View {
                 Circle().strokeBorder(.white, lineWidth: 4).frame(width: 76, height: 76)
                 Circle().fill(.white.opacity(busy ? 0.55 : 1)).frame(width: 62, height: 62)
             }
+            .overlay { if cancel { Text("Cancel").font(Em.label).foregroundStyle(.black).frame(width: 58).lineLimit(1).minimumScaleFactor(0.4) } }
             .contentShape(.circle)
         }
         .buttonStyle(ShutterPress())
         .sensoryFeedback(.impact(weight: .medium), trigger: busy) { old, new in !old && new }
-        .accessibilityLabel("Shutter")
+        .accessibilityLabel(cancel ? "Cancel timer" : (busy ? "Capturing" : "Shutter"))
     }
 
     private struct ShutterPress: ButtonStyle {
@@ -144,39 +145,39 @@ struct EmRollChip<Swatch: View>: View {
     }
 }
 
-// MARK: Tab bar
+// MARK: Collection navigation
 
 enum EmTab: String, CaseIterable { case camera = "Camera", shelf = "Shelf", roll = "Roll", library = "Library" }
 
-/// The app's only navigation: a floating pill, Camera / Shelf / Roll / Library.
-struct EmTabBar: View {
+struct CollectionHeader: View {
     @Binding var selection: EmTab
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(EmTab.allCases, id: \.self) { tab in
-                let on = tab == selection
-                Button { withAnimation(.easeOut(duration: 0.2)) { selection = tab } } label: {
-                    Text(tab.rawValue)
-                        .font(Em.label)
-                        .foregroundStyle(on ? Em.ink : Em.inkMuted)
-                        .frame(maxWidth: .infinity, minHeight: Em.tapMin)
-                        .background {
-                            if on {
-                                Capsule().fill(Em.surface)
-                                    .overlay(alignment: .bottom) {
-                                        Capsule().fill(Em.amber).frame(height: 2).padding(.horizontal, 18)
-                                    }
-                            }
-                        }
+        HStack {
+            Button { selection = .camera } label: {
+                Image(systemName: "chevron.down").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Back to camera")
+            Spacer()
+            if selection != .shelf {
+                Button {
+                    selection = selection == .roll ? .library : .roll
+                } label: {
+                    Label(selection == .roll ? "Library" : "Roll",
+                          systemImage: selection == .roll ? "photo.on.rectangle" : "film")
+                        .font(.subheadline).frame(minHeight: 44)
                 }
-                .accessibilityAddTraits(on ? .isSelected : [])
+                .foregroundStyle(Em.amber)
             }
         }
-        .padding(4)
-        .background(Em.surfaceRaised, in: .capsule)
-        .overlay(Capsule().strokeBorder(Em.line, lineWidth: 1))
-        .frame(maxWidth: 380)
+        .padding(.horizontal, 16)
+        .overlay {
+            Text(selection == .shelf ? "Films" : selection.rawValue)
+                .font(.headline).accessibilityAddTraits(.isHeader)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.white)
+        .background(.black)
     }
 }
 
@@ -223,8 +224,8 @@ struct EmIconButton: View {
     }
 }
 
-/// Screens that hide the tab bar (Develop opens from a photo, never under the tabs).
-struct HidesTabBarKey: PreferenceKey {
+/// Develop owns its navigation controls while editing.
+struct HidesCollectionHeaderKey: PreferenceKey {
     static let defaultValue = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }

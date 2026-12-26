@@ -14,14 +14,22 @@ final class CameraModel {
     let renderer = LivePreviewRenderer(colorPixelFormat: .bgra8Unorm)
     private(set) var status: Status = .starting
     private(set) var info: CameraInfo?
-    private(set) var lastShot: URL?
+    private var frames = FrameProgress()
+    var lastShot: URL? { frames.latest }
     private(set) var lastCapture: (kind: RawKind, dimensions: CMVideoDimensions)?
     private(set) var shotCount = RollStore.count()
-    private(set) var isCapturing = false
+    private var shutter = ShutterState()
+    var isCapturing: Bool { shutter.capturing }
+    private var timerTask: Task<Void, Never>?
+    private var cameraVisible = false
+    private var sessionReady = false
+    private var committedLooks: [String: FilmLook] = [:]
+    private(set) var accessDenied = false
+    var pendingFrames: Set<String> { frames.pending }
+    private(set) var filmRequests = FilmRequests()
 
-    /// Full film render of each shot, saved as a JPEG beside its DNG (M4.1).
+    /// Full film render of each shot, saved as a JPEG beside its DNG.
     let developer: FilmDeveloper?
-    private(set) var developing = 0
     /// Bumped whenever a shot is developed, so the roll refreshes its thumbnails.
     private(set) var rollVersion = 0
     private(set) var lastDevelop: DevelopResult?
@@ -58,7 +66,7 @@ final class CameraModel {
     }
     var bag: [Stock] { bagIDs.compactMap { catalogue?.stock($0) } }
     private(set) var luts = LUTLibrary()
-    var stockIndex: Int = UserDefaults.standard.integer(forKey: "stockIndex") {
+    private(set) var stockIndex: Int = UserDefaults.standard.integer(forKey: "stockIndex") {
         didSet {
             UserDefaults.standard.set(stockIndex, forKey: "stockIndex")
             applyStock()
@@ -146,15 +154,20 @@ final class CameraModel {
     }
 
     func setLens(_ lens: Lens) async {
-        guard lens != info?.lens else { return }
+        guard lens != info?.lens, !isCapturing, !isFlipping else { return }
+        isFlipping = true
+        defer { isFlipping = false }
         isLocked = false
         do {
             let info = try await service.switchLens(to: lens)
             self.info = info
             if !info.availableKinds.contains(rawKind), let first = info.availableKinds.first { rawKind = first }
             await applyExposure()
+            sessionReady = true
+            status = .running
         } catch {
-            status = .failed(error.localizedDescription)
+            trace(error.localizedDescription)
+            status = .failed("Camera unavailable. Try switching cameras.")
         }
     }
 
@@ -190,7 +203,7 @@ final class CameraModel {
     private(set) var subjectViewAvailable = false
     /// Self-timer in seconds (0 = off) and the running countdown.
     var selfTimer = 0
-    private(set) var countdown: Int?
+    var countdown: Int? { shutter.remaining }
 
     func hingeChanged(_ status: UIHinge.Status?, angle: CGFloat) {
         hingeStatus = status
@@ -226,17 +239,52 @@ final class CameraModel {
         renderer?.setStyle(ViewfinderStyle(fill: effectiveAspect != .fourThree, mirrored: isFront || rearFacesUser))
     }
 
-    /// The shutter: runs the self-timer (shown on the outer display too), then shoots.
-    func shutterPressed() async {
-        if selfTimer > 0 {
-            guard countdown == nil else { return }
-            for n in stride(from: selfTimer, to: 0, by: -1) {
-                countdown = n
-                try? await Task.sleep(for: .seconds(1))
-            }
-            countdown = nil
+    func setCameraVisible(_ visible: Bool) {
+        cameraVisible = visible
+        if visible && accessDenied && AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+            accessDenied = false
+            status = .starting
+            Task { await start() }
         }
-        await shoot()
+        if !visible {
+            isComparing = false
+            handleCancellation(shutter.cancel())
+        }
+    }
+
+    func shutterPressed() async {
+        await perform(shutter.press(delay: selfTimer, ready: canShoot))
+    }
+
+    private func handleCancellation(_ action: ShutterState.Action) {
+        if action == .cancel {
+            timerTask?.cancel()
+            timerTask = nil
+            UIAccessibility.post(notification: .announcement, argument: "Timer canceled")
+        }
+    }
+
+    private func perform(_ action: ShutterState.Action) async {
+        switch action {
+        case .start(let token):
+            if countdown == selfTimer {
+                UIAccessibility.post(notification: .announcement, argument: "Timer started. Press shutter to cancel")
+            }
+            timerTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                let next = self.shutter.tick(token, ready: self.canShoot)
+                await self.perform(next)
+            }
+        case .cancel: handleCancellation(action)
+        case .capture:
+            timerTask = nil
+            await shoot()
+        case .unavailable:
+            timerTask = nil
+            showNote("Camera unavailable. Try again.")
+        case .none: break
+        }
     }
 
     /// Tap to focus: a touch on the viewfinder, in its own points. Returns false for a touch
@@ -264,7 +312,10 @@ final class CameraModel {
     private(set) var shutterBlinks = 0
 
     var availableKinds: [RawKind] { info?.availableKinds ?? [] }
-    var canShoot: Bool { (isFront || availableKinds.contains(rawKind)) && !isCapturing }
+    var canShoot: Bool {
+        guard cameraVisible, sessionReady, !isFlipping, !isCapturing, let stock, luts[stock] != nil else { return false }
+        return isFront || availableKinds.contains(rawKind)
+    }
     var isFront: Bool { info?.isFront ?? false }
 
     /// Flip between the rear camera (RAW) and the front camera (processed HEIF, mirrored preview).
@@ -284,7 +335,7 @@ final class CameraModel {
         if isFront { await switchFront(toRear: true) } else { await switchFront() }
     }
 
-    /// The last camera switches, step by step (debug overlay: touch and hold the RAW badge).
+    /// Camera diagnostics available from the Debug menu.
     private(set) var switchLog: [String] = []
     private func trace(_ line: String) {
         let t = Date.now.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute().second())
@@ -316,15 +367,18 @@ final class CameraModel {
             // looking as if nothing happened.
             for _ in 0..<15 {
                 try? await Task.sleep(for: .milliseconds(100))
-                if (renderer?.snapshot()?.serial ?? 0) > before + 2 { status = .running; return }
+                if (renderer?.snapshot()?.serial ?? 0) > before + 2 { sessionReady = true; status = .running; return }
             }
             let error = await service.runtimeError
             let running = await service.isRunning
+            sessionReady = false
             trace("no frames from \(name)")
-            status = .failed("\(name) gave no picture\(running ? "" : " (camera stopped)")\(error.map { ": " + $0 } ?? ".")")
+            trace("Running \(running), error \(error ?? "none")")
+            status = .failed("No picture. Try switching cameras.")
         } catch {
             trace("failed: \(error.localizedDescription)")
-            status = .failed(error.localizedDescription)
+            trace(error.localizedDescription)
+            status = .failed("Camera unavailable. Try switching cameras.")
             showNote("Couldn't switch camera")
         }
     }
@@ -348,7 +402,20 @@ final class CameraModel {
         do {
             guard let renderer else { throw CameraError.cannotAdd }
             guard catalogue != nil else { throw CubeLUTError.missing("Stocks/catalogue.json") }
-            async let lutLoad = luts.adding(bag, device: renderer.device, bake: bakeClosure)
+            #if DEBUG && targetEnvironment(simulator)
+            if UserDefaults.standard.bool(forKey: "EmulsionFixture") {
+                let url = URL.documentsDirectory.appending(path: "hybrid-test.png")
+                if FileManager.default.fileExists(atPath: url.path) {
+                    luts = await luts.adding(bag, device: renderer.device, bake: bakeClosure)
+                    applyStock()
+                    status = .running
+                    await renderer.previewFixture(url)
+                    return
+                }
+            }
+            #endif
+            let initialBag = bag
+            async let lutLoad = luts.adding(initialBag, device: renderer.device, bake: bakeClosure)
             let info = try await service.start(frameDelegate: renderer)
             startup.camera = CACurrentMediaTime() - launchTime
             self.info = info
@@ -358,37 +425,64 @@ final class CameraModel {
             if !info.availableKinds.contains(rawKind), let first = info.availableKinds.first {
                 rawKind = first
             }
-            luts = await lutLoad
-            startup.luts = CACurrentMediaTime() - launchTime
-            applyStock()
-            if let failure = luts.failures.values.first {
-                status = .failed(failure)
-                return
+            let initial = await lutLoad
+            for film in initialBag where bagIDs.contains(film.id) && luts[film] == nil {
+                luts.install(film, from: initial)
             }
+            applyStock()
+            sessionReady = true
+            startup.luts = CACurrentMediaTime() - launchTime
             status = info.availableKinds.isEmpty ? .failed(CameraError.noRaw.localizedDescription) : .running
-            // Pre-download Core Image RAW 9 on-demand Neural Engine models in the background.
+            if let stock, luts[stock] == nil, filmRequests.pending == nil { load(stock) }
             Task(priority: .utility) { await FilmDeveloper.prepareRAW9Resources() }
         } catch {
-            status = .failed(error.localizedDescription)
+            trace(error.localizedDescription)
+            if case CameraError.accessDenied = error {
+                accessDenied = true
+                status = .failed("Camera access is off")
+            } else if case CameraError.noCamera = error {
+                status = .failed("No rear camera. Import a photo in Library to edit it.")
+            } else {
+                status = .failed("Camera unavailable. Reopen Emulsion to try again.")
+            }
         }
     }
 
     func selectStock(offset: Int) {
-        stockIndex = (stockIndex + offset + bag.count) % bag.count
+        guard !bag.isEmpty else { return }
+        load(bag[(stockIndex + offset + bag.count) % bag.count])
     }
 
-    /// From the shelf: select the stock if it's in the bag, else swap it in for the current roll.
     func load(_ stock: Stock) {
-        if let index = bagIDs.firstIndex(of: stock.id) {
-            stockIndex = index
+        request(FilmChoice(ids: bagIDs, active: stockIndex, target: stock.id,
+                           replacing: bagIDs.contains(stock.id) ? nil : self.stock?.id))
+    }
+
+    func cancelFilmRequest() { _ = filmRequests.begin(nil) }
+
+    func retryFilm() {
+        if let failed = filmRequests.failed { request(failed) }
+    }
+
+    private func request(_ choice: FilmChoice) {
+        guard choice.ids == bagIDs, choice.active == stockIndex,
+              let next = choice.result, let target = catalogue?.stock(choice.target), let renderer else { return }
+        let token = filmRequests.begin(choice)
+        func commit(_ prepared: LUTLibrary) {
+            guard filmRequests.finish(token, success: prepared[target] != nil) != nil else { return }
+            luts.install(target, from: prepared)
+            luts = luts.keeping(Set(next.ids))
+            bagIDs = next.ids
+            stockIndex = next.active
+        }
+        if luts[target] != nil {
+            let cached = luts
+            commit(cached)
             return
         }
-        guard bagIDs.indices.contains(stockIndex), let renderer else { return }
-        bagIDs[stockIndex] = stock.id
-        applyStock()  // camera frames show unfiltered until the LUT is in, a fraction of a second
         Task {
-            luts = await luts.adding([stock], device: renderer.device, bake: bakeClosure).keeping(Set(bagIDs))
-            applyStock()
+            let prepared = await luts.adding([target], device: renderer.device, bake: bakeClosure)
+            commit(prepared)
         }
     }
 
@@ -411,7 +505,7 @@ final class CameraModel {
             suggestions = try await FilmIntelligence.suggestFilms(for: picture.image, orientation: picture.orientation,
                                                                   catalogue: catalogue)
         } catch {
-            suggestionError = "Couldn't suggest films: \(error.localizedDescription)"
+            suggestionError = "Try film suggestions again when the camera is ready."
         }
     }
 
@@ -419,13 +513,7 @@ final class CameraModel {
 
     /// Shelf long-press: put a film in the bag in place of one of its rolls.
     func addToBag(_ stock: Stock, replacing id: String) {
-        guard let index = bagIDs.firstIndex(of: id), !bagIDs.contains(stock.id), let renderer else { return }
-        bagIDs[index] = stock.id
-        applyStock()
-        Task {
-            luts = await luts.adding([stock], device: renderer.device, bake: bakeClosure).keeping(Set(bagIDs))
-            applyStock()
-        }
+        request(FilmChoice(ids: bagIDs, active: stockIndex, target: stock.id, replacing: id))
     }
 
     /// Spectral stocks get their viewfinder LUT baked on the device with the film's default look.
@@ -437,11 +525,17 @@ final class CameraModel {
 
     /// From Develop: make a look the film's default (new captures, and a re-baked viewfinder LUT).
     func setDefaultLook(_ look: FilmLook, for stock: Stock) {
+        if committedLooks[stock.id] == nil { committedLooks[stock.id] = FilmLookDefaults.look(for: stock.id) }
         FilmLookDefaults.set(look, for: stock.id)
         guard let renderer else { return }
         Task {
-            luts = await luts.removing(stock.id).adding(bag, device: renderer.device, bake: bakeClosure)
-            applyStock()
+            let prepared = await luts.removing(stock.id).adding([stock], device: renderer.device, bake: bakeClosure)
+            guard FilmLookDefaults.look(for: stock.id) == look, prepared[stock] != nil else { return }
+            committedLooks[stock.id] = look
+            if bagIDs.contains(stock.id) {
+                luts.install(stock, from: prepared)
+                if self.stock?.id == stock.id { applyStock() }
+            }
         }
     }
 
@@ -450,28 +544,34 @@ final class CameraModel {
         renderer?.setFilm(lut: luts[stock], input: stock.lutInput)
     }
 
-    func shoot() async {
-        guard canShoot, let stock else { return }
-        isCapturing = true
+    private func shoot() async {
+        defer { shutter.finish() }
+        guard let stock else { return }
+        var original: URL?
         shutterBlinks += 1
-        defer { isCapturing = false }
+        let angle = captureRotationAngle
+        let shape = effectiveAspect
+        let square = waistLevel
+        let look = committedLooks[stock.id] ?? FilmLookDefaults.look(for: stock.id)
+        let useMeter = !isFront && !isManual && autoExposure
+        let timestamp = Date.now
         do {
             let shotStock = stock  // the roll loaded when the shutter fired
             let front = isFront
             let capture = front
-                ? try await service.captureProcessed(rotationAngle: captureRotationAngle)
-                : try await service.captureRAW(rawKind, rotationAngle: captureRotationAngle)
+                ? try await service.captureProcessed(rotationAngle: angle)
+                : try await service.captureRAW(rawKind, rotationAngle: angle)
             let url = try RollStore.saveDNG(capture.data, tag: front ? "FRONT" : capture.kind.fileTag,
                                             fileExtension: front ? "heic" : "dng")
+            original = url
             var recipe = Recipe(film: shotStock.id, paper: shotStock.paper, scanFilm: shotStock.scanFilm,
                                 rawKind: front ? "HEIF" : capture.kind.rawValue,
                                 // Manual exposure is the photographer's: the Lab meter leaves it alone.
-                                autoExposure: front || isManual ? false : autoExposure, capturedAt: .now)
-            recipe.look = FilmLookDefaults.look(for: shotStock.id)
-            if waistLevel { recipe.crop = "square" }
-            let shape = effectiveAspect
+                                autoExposure: useMeter, capturedAt: timestamp)
+            recipe.look = look
+            if square { recipe.crop = "square" }
             if shape != .fourThree {
-                let portrait = Int(captureRotationAngle.rounded()).isMultiple(of: 180) == false
+                let portrait = Int(angle.rounded()).isMultiple(of: 180) == false
                 recipe.edit.crop = shape.centredCrop(portrait: portrait)
                 recipe.edit.cropAspect = portrait ? 1 / shape.ratio : shape.ratio
             }
@@ -480,15 +580,30 @@ final class CameraModel {
             recipe.frame = placed.frame
             rolls = RollBook.all()
             try RollStore.saveRecipe(recipe, besideDNG: url)
-            lastShot = url
+            frames.captured(url)
             lastCapture = (capture.kind, capture.dimensions)
             shotCount += 1
             status = .running
             develop(url, stock: shotStock, settings: recipe.settings(grainSeed: .random(in: .min ... .max)))
             rollVersion += 1
         } catch {
-            status = .failed(error.localizedDescription)
+            trace(error.localizedDescription)
+            if let original {
+                frames.captured(original)
+                shotCount += 1
+                rollVersion += 1
+                status = .failed("Original saved. Open Roll to finish editing.")
+            } else {
+                status = .failed("Photo not saved. Check storage and try again.")
+            }
         }
+    }
+
+    func editSaved(_ shot: Shot) {
+        if frames.publish(shot.jpeg, for: shot.dng) {
+            if sessionReady { status = .running }
+        }
+        rollVersion += 1
     }
 
     // MARK: Library (imported photos)
@@ -508,27 +623,30 @@ final class CameraModel {
             try shot.save(recipe)
             develop(url, stock: film, settings: recipe.settings(grainSeed: .random(in: .min ... .max)))
         } catch {
-            status = .failed("Import: \(error.localizedDescription)")
+            trace(error.localizedDescription)
         }
         rollVersion += 1
     }
 
     /// Renders in the background; the shutter stays free.
     private func develop(_ dng: URL, stock: Stock, settings: DevelopSettings) {
-        guard let developer else { return }
-        developing += 1
+        let shot = Shot(dng: dng)
+        guard let developer else {
+            status = .failed("Original saved. Development unavailable.")
+            return
+        }
+        frames.begin(shot.id)
         Task(priority: .utility) {
-            defer { developing -= 1 }
+            defer { frames.finish(shot.id); rollVersion += 1 }
             do {
                 let jpeg = dng.deletingPathExtension().appendingPathExtension("jpg")
-                let shot = Shot(dng: dng)
                 let result = try await developer.develop(shot.source, stock: stock, settings: settings)
+                guard FileManager.default.fileExists(atPath: dng.path), !shot.isDeveloped else { return }
                 try result.jpeg.write(to: jpeg, options: .atomic)
-                if !shot.isImported { lastShot = jpeg }
-                lastDevelop = result
-                rollVersion += 1
+                if frames.publish(jpeg, for: dng) { lastDevelop = result }
             } catch {
-                status = .failed("Develop: \(error.localizedDescription)")
+                trace(error.localizedDescription)
+                if lastShot == dng { status = .failed("Original saved. Open Roll to retry development.") }
             }
         }
     }

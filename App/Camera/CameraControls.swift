@@ -180,3 +180,61 @@ struct DashedThirds: View {
             .allowsHitTesting(false)
     }
 }
+
+/// A fixed scale for exposure and a moving scale for Develop. Both use the same drag distance.
+struct AdjustmentScale: View {
+    let value: Double
+    let limit: Double
+    let step: Double
+    let label: String
+    let readout: String
+    var fixed = false
+    let change: (Double) -> Void
+    @State private var start: Double?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(geometry.size.width - 34, 1)
+            Canvas { context, size in
+                let center = size.width / 2
+                let offset = CGFloat(value / limit) * width / 2
+                let middle = fixed ? center : center - offset
+                for i in -20...20 {
+                    let x = middle + CGFloat(i) * width / 40
+                    let major = i.isMultiple(of: 10)
+                    let y: CGFloat = fixed ? 27 : 20
+                    var line = Path()
+                    line.move(to: CGPoint(x: x, y: y))
+                    line.addLine(to: CGPoint(x: x, y: y + (major ? 13 : 7)))
+                    context.stroke(line, with: .color(.white.opacity(major ? 0.95 : 0.53)), lineWidth: 1)
+                    if fixed && major {
+                        let text = Text(String(format: "%+d", i / 10).replacingOccurrences(of: "+0", with: "0"))
+                            .font(.system(size: 13).monospacedDigit()).foregroundStyle(.white)
+                        context.draw(text, at: CGPoint(x: x, y: 12))
+                    }
+                }
+                let x = fixed ? center + offset : center
+                let y: CGFloat = fixed ? 23 : 11
+                context.fill(Path(CGRect(x: x - 1, y: y, width: 2, height: fixed ? 19 : 30)), with: .color(Em.amber))
+            }
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 2).onChanged { drag in
+                if start == nil { start = value }
+                let next = (start ?? value) + Double(drag.translation.width / width) * 2 * limit
+                update(next)
+            }.onEnded { _ in start = nil })
+            .onTapGesture(count: 2) { change(0) }
+        }
+        .frame(height: 46)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(readout)
+        .accessibilityAdjustableAction { direction in update(value + (direction == .increment ? step : -step)) }
+        .accessibilityAction(named: "Reset") { change(0) }
+    }
+
+    private func update(_ next: Double) {
+        let snapped = min(limit, max(-limit, (next / step).rounded() * step))
+        if abs(snapped - value) > step / 2 { change(snapped) }
+    }
+}

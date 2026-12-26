@@ -1,0 +1,171 @@
+<!doctype html>
+<!-- Disposable UI prototype. Which of three film and Develop layouts keeps the subject most visible? ?variant=A/B/C -->
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emulsion · Film & Develop</title>
+<link rel="stylesheet" href="../../Emulsion/tokens.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#171719;color:var(--ink);font:15px -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+main{display:flex;justify-content:center;gap:34px;flex-wrap:wrap;padding:28px 0 94px}
+section{width:min(360px,96vw)}h2{font-size:18px;font-weight:550;margin:0 0 15px;letter-spacing:-.4px}
+small{font:12px monospace;color:var(--amber);margin-right:9px}
+article{background:black;border-radius:34px;overflow:hidden;box-shadow:0 0 0 1px #434346,0 14px 30px #0004;position:relative}
+header,footer,.row,nav{display:flex;align-items:center;justify-content:space-between}
+header{height:66px;padding:0 21px;font-weight:500}footer{height:95px;padding:0 32px}
+svg{width:23px;height:23px;vertical-align:middle;fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.65}
+button{color:inherit;background:none;border:none;padding:0;cursor:pointer;font:inherit;touch-action:manipulation}
+.active,b{color:var(--amber);font-weight:550}
+.photo{position:relative;aspect-ratio:3/4;touch-action:none;cursor:move}
+img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+article{user-select:none;-webkit-user-select:none}
+.panel{height:120px;position:relative;display:grid;align-content:center}
+.row{padding:0 18px;height:40px;font-size:15px}
+.mono,output{font:13px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.track{display:flex;overflow:auto;padding:5px calc(50% - 45px);gap:8px;scrollbar-width:none;scroll-snap-type:x mandatory;touch-action:pan-x}
+.track button{flex:none;width:90px;height:62px;position:relative;scroll-snap-align:center;border-radius:5px;overflow:hidden}
+.track .active{outline:2px solid var(--amber);outline-offset:2px}
+.track span{position:absolute;bottom:0;left:0;right:0;text-align:left;padding:14px 5px 5px;background:linear-gradient(transparent,#000b);color:white;font-size:11px;font-weight:600}
+.shutter{border:3px solid white;background:white;box-shadow:inset 0 0 0 4px black;width:68px;height:68px;border-radius:50%}
+.thumb{width:38px;height:38px;border-radius:6px}
+.menu{position:absolute;top:18%;left:50%;transform:translateX(-50%);background:#101012eb;backdrop-filter:blur(16px);border:1px solid #ffffff28;border-radius:16px;width:218px;padding:6px;box-shadow:0 5px 30px #0003}
+.menu button{display:flex;justify-content:space-between;align-items:center;width:100%;padding:0 14px;height:40px;border-radius:10px}
+.menu .active{background:#ffa63022}
+output{position:absolute;top:24px;left:50%;transform:translateX(-50%);background:#080808c9;border-radius:24px;padding:10px 15px;color:white;white-space:nowrap}
+output b{margin-left:8px}
+.value{font-size:27px;font-weight:400;font-variant-numeric:tabular-nums;letter-spacing:-1px;text-align:center;display:block}
+.scale{margin:14px 22px 0;position:relative;height:32px;display:flex;align-items:center;justify-content:space-between;cursor:ew-resize;touch-action:none}
+.scale i{width:1px;height:9px;background:#69696c}.scale i:nth-child(5n+1){height:18px;background:#ddd}
+.scale em{position:absolute;background:var(--amber);width:3px;height:30px}
+.tools{padding:0 20px;align-items:flex-start;padding-top:13px}.tools button{width:60px;font-size:12px;display:grid;justify-items:center;gap:8px}
+article:after{content:"";display:block;width:113px;height:4px;border-radius:6px;background:#eee;margin:0 auto 10px}
+p{color:#bfbdc2;font-size:14px;text-align:center}
+nav{background:white;color:black;border-radius:60px;position:fixed;bottom:18px;left:50%;transform:translateX(-50%);box-shadow:0 4px 24px #0006;font-weight:600;z-index:3;width:268px}
+nav button{width:52px;height:46px;font-size:20px}
+[hidden]{display:none!important}
+.B .track button{height:42px;width:90px;border:1px solid #444}.B .track img{display:none}.B .track span{inset:0;background:#222;display:grid;place-items:center;font-size:14px}
+.B .menu{top:auto;bottom:0;width:100%;border-radius:0;display:grid;grid-template-columns:1fr 1fr}
+.C .track{display:grid;grid-template-columns:repeat(3,1fr);padding:12px 18px;position:absolute;bottom:100%;background:#000b;width:100%}.C .track button{width:100%;height:80px}
+.C .menu{width:116px;left:8px;transform:none}.C .menu button{padding:0 5px;font-size:14px}.C .menu span{display:none}
+</style>
+<main></main><nav><button aria-label="Previous layout">←</button><span></span><button aria-label="Next layout">→</button></nav>
+<script>
+const icons={
+flash:'M14 2 5 14h6l-1 8 9-13h-6z',settings:'M3 7h5m4 0h9M3 17h11m4 0h3M8 5h4v4H8zM14 15h4v4h-4z',
+flip:'M3 10a9 9 0 0 1 16-4l2 3m0-5v5h-5M21 14a9 9 0 0 1-16 4l-2-3m0 5v-5h5',
+grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+Film:'M3 3h18v18H3zM7 3v18m10-18v18M3 8h4m10 0h4M3 16h4m10 0h4M7 12h10',
+Light:'M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2',
+Color:'M7 8a5 5 0 1 0 10 0 5 5 0 1 0-10 0M3 15a5 5 0 1 0 10 0 5 5 0 1 0-10 0M11 15a5 5 0 1 0 10 0 5 5 0 1 0-10 0',
+Crop:'M6 2v16h16M2 6h16v16M4 20 20 4',down:'M7 10l5 5 5-5'}
+const icon=k=>'<svg viewBox="0 0 24 24"><path d="'+icons[k]+'"/></svg>'
+const stocks=['Tri-X 400','Ektar 100','Portra 400','Gold 200','Portra 160','HP5 Plus']
+const looks=['grayscale(1) contrast(1.36)','saturate(1.36) contrast(1.11)','sepia(.13) saturate(.96) brightness(1.03)','sepia(.32) saturate(1.3)','brightness(1.09) saturate(.76)','grayscale(1) contrast(1.08)']
+const photo='<img src="fixture.png" alt="">'
+const main=document.querySelector('main')
+function screen(i,title,caption,bar,panel,footer){
+main.insertAdjacentHTML('beforeend','<section><h2><small>0'+i+'</small>'+title+'</h2><article><header>'+bar+'</header><div class="photo">'+photo+'</div><div class="panel">'+panel+'</div><footer>'+footer+'</footer></article><p>'+caption+'</p></section>')
+return main.lastChild.querySelector('article')
+}
+const camera=screen(1,'Film selection','Scroll the strip or swipe across the frame.',icon('flash')+'<span>RAW</span><span>A</span>'+icon('settings'),'<div class="row">'+icon('grid')+'<strong></strong><span class="mono"></span></div><div class="track"></div>','<img class="thumb" src="fixture.png"><div class="shutter"></div>'+icon('flip'))
+const track=camera.querySelector('.track')
+let stock=2,variant
+function select(i,align=true){
+stock=Math.max(0,Math.min(5,i))
+camera.querySelector('.photo img').style.filter=looks[stock]
+camera.querySelector('strong').textContent=stocks[stock]
+camera.querySelector('.mono').textContent='0'+(stock+1)+'/06'
+Array.from(track.children).forEach((b,j)=>b.classList.toggle('active',j===stock))
+if(align)track.scrollLeft=98*stock
+}
+stocks.forEach((name,i)=>{
+let b=document.createElement('button')
+b.innerHTML=photo+'<span>'+name+'</span>'
+b.firstChild.style.filter=looks[i]
+b.onclick=()=>select(i)
+track.append(b)
+})
+track.onscroll=()=>{if(variant!==2)select(Math.round(track.scrollLeft/98),false)}
+function drag(el,begin,change,end){
+el.onpointerdown=e=>{
+if(e.target.closest('button'))return
+el.setPointerCapture(e.pointerId)
+let x=e.clientX,y=e.clientY,axis
+begin()
+el.onpointermove=p=>{
+let dx=p.clientX-x,dy=p.clientY-y
+if(Math.max(Math.abs(dx),Math.abs(dy))>6)axis??=Math.abs(dx)>Math.abs(dy)?'x':'y'
+if(axis)change(axis,dx,dy)
+}
+el.onpointerup=el.onpointercancel=()=>{el.onpointermove=null;end(axis)}
+}
+}
+let start
+drag(camera.querySelector('.photo'),()=>start=stock,(_,x)=>select(start-Math.round(x/70)),()=>{})
+</script>
+<script>
+function develop(open){
+const screenTitle=open?'Develop · Choose':'Develop · Adjust'
+const el=screen(open?2:3,screenTitle,open?'Swipe vertically or tap an adjustment.':'Drag sideways to tune. Tap the value to reset.','<span>Cancel</span><button></button><b>Save</b>','<button class="value"></button><div class="scale">'+'<i></i>'.repeat(51)+'<em></em></div>',['Film','Light','Color','Crop'].map(k=>'<button>'+icon(k)+k+'</button>').join(''))
+el.querySelector('footer').className='tools'
+const find=s=>el.querySelector(s),frame=find('.photo')
+frame.insertAdjacentHTML('beforeend','<div class="menu"></div><output></output>')
+const menu=find('.menu'),title=find('header button'),value=find('.value')
+const names=['Exposure','Contrast','Highlights','Shadows','Whites','Blacks','Warmth','Tint','Saturation','Vibrance']
+let index=2,values=[3,8,-32,14,0,0,0,0,0,0],initial,origin
+const format=i=>(values[i]>0?'+':'')+(i?values[i]:(values[i]/10).toFixed(1)+' EV')
+function update(){
+title.innerHTML=names[index]+icon('down')
+menu.hidden=!open
+find('output').hidden=open
+find('output').innerHTML=names[index]+'<b>'+format(index)+'</b>'
+value.textContent=format(index)
+find('em').style.left=50+values[index]/(index?2:.6)+'%'
+const [ev,c,h,s,w,b,t,tint,sat,v]=values
+find('img').style.filter='brightness('+Math.pow(2,ev/12+(h+s+w+b)/340)+') contrast('+(1+(c+h/2-s/2+w-b)/160)+') sepia('+Math.max(0,.12+t/160)+') hue-rotate('+(tint-t/4)+'deg) saturate('+(1+(sat+v*.6)/150)+')'
+menu.innerHTML=''
+names.forEach((n,i)=>{
+if((i<6)!==(index<6))return
+let row=document.createElement('button')
+row.innerHTML=n+'<span class="mono">'+format(i)+'</span>'
+row.classList.toggle('active',index===i)
+row.onclick=()=>{index=i;open=false;update()}
+menu.append(row)
+})
+el.querySelectorAll('footer button').forEach((btn,i)=>{
+btn.classList.toggle('active',i===(index<6?1:2))
+if(i===1||i===2)btn.onclick=()=>{index=i===1?0:6;open=true;update()}
+else btn.disabled=true
+})
+}
+title.onclick=()=>{open=!open;update()}
+value.onclick=()=>{values[index]=0;update()}
+function begin(){initial=values[index];origin=index}
+function tune(x){const limit=index?100:30;values[index]=Math.max(-limit,Math.min(limit,initial+Math.round(x*limit/160)));open=false;update()}
+drag(frame,begin,(axis,x,y)=>{
+if(axis==='x')return tune(x)
+index=Math.max(origin<6?0:6,Math.min(origin<6?5:9,origin+Math.round(y/43)))
+open=true;update()
+},axis=>{if(!axis)open=!open;else open=false;update()})
+drag(find('.scale'),begin,(_,x)=>tune(x),()=>{})
+update()
+}
+develop(true);develop(false)
+const nav=document.querySelector('nav')
+function show(n){
+variant=(n+3)%3
+const key='ABC'[variant]
+main.className=key
+nav.querySelector('span').textContent=key+' · '+['Live strip','Text & tray','Grid & side list'][variant]
+select(stock)
+let url=new URL(location.href)
+url.searchParams.set('variant',key)
+try{history.replaceState(null,'',url)}catch{}
+}
+nav.firstElementChild.onclick=()=>show(variant-1)
+nav.lastElementChild.onclick=()=>show(variant+1)
+onkeydown=e=>{
+if(e.target.matches('input,textarea,[contenteditable]'))return
+if(e.key==='ArrowRight')show(variant+1)
+if(e.key==='ArrowLeft')show(variant-1)
+}
+show(Math.max(0,'ABC'.indexOf(new URL(location.href).searchParams.get('variant')||'A')))
+</script>

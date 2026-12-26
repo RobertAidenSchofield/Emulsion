@@ -16,7 +16,7 @@ struct ViewfinderTouchSurface: UIViewRepresentable {
     /// An up/down drag: began, then the travel in points (down positive), then ended (nil).
     var onExposureDrag: (CGFloat?) -> Void
     var onExposureDragBegan: () -> Void
-    /// A sideways swipe, once it ends: its travel.
+    /// A horizontal film switch or a vertical reveal when focus is idle.
     var onSwipe: (CGSize) -> Void
     /// A pinch past a lens: true to zoom in, false to zoom out. At most once per pinch.
     var onPinch: (Bool) -> Void
@@ -66,7 +66,7 @@ struct ViewfinderTouchSurface: UIViewRepresentable {
             let t = g.translation(in: self)
             switch g.state {
             case .began:
-                panIsExposure = abs(t.y) >= abs(t.x)
+                panIsExposure = abs(t.y) >= abs(t.x) && handlers?.canAdjustExposure() == true
                 if panIsExposure { handlers?.onExposureDragBegan(); handlers?.onExposureDrag(t.y) }
             case .changed:
                 if panIsExposure { handlers?.onExposureDrag(t.y) }
@@ -86,13 +86,6 @@ struct ViewfinderTouchSurface: UIViewRepresentable {
                 else if g.scale < 0.8 { pinchFired = true; handlers?.onPinch(false) }
             default: break
             }
-        }
-
-        /// Sideways always pans (to swipe rolls); up and down only while there's an exposure to move.
-        override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard g === pan else { return true }
-            let t = pan.translation(in: self)
-            return abs(t.x) > abs(t.y) || (handlers?.canAdjustExposure() ?? false)
         }
 
         /// After an AE/AF lock, the same finger can drag the exposure.
@@ -118,9 +111,17 @@ struct FocusReticle: View {
 
     var body: some View {
         let sunY = -CGFloat(max(min(bias, 2), -2)) / 2 * (side / 2 + 6)
-        RoundedRectangle(cornerRadius: 4)
-            .strokeBorder(Em.amber, lineWidth: 1.5)
-            .frame(width: side, height: side)
+        Path { path in
+            for x in [CGFloat.zero, side] {
+                for y in [CGFloat.zero, side] {
+                    path.move(to: CGPoint(x: x == 0 ? 14 : side - 14, y: y))
+                    path.addLine(to: CGPoint(x: x, y: y))
+                    path.addLine(to: CGPoint(x: x, y: y == 0 ? 14 : side - 14))
+                }
+            }
+        }
+        .stroke(Em.amber, lineWidth: 2)
+        .frame(width: side, height: side)
             .overlay(alignment: .trailing) {
                 ZStack {
                     if dragging {
