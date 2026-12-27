@@ -240,8 +240,9 @@ actor CameraService {
         let preset: AVCaptureSession.Preset = device.supportsSessionPreset(.photo) ? .photo : .inputPriority
         session.beginConfiguration()
         session.removeInput(current)
-        // ProRAW only exists on the rear cameras, and left on it can stop a front camera being added.
-        if !isRear, photoOutput.isAppleProRAWEnabled { photoOutput.isAppleProRAWEnabled = false }
+        // Always disable ProRAW before swapping camera inputs; rear cameras re-enable it after
+        // commitConfiguration() once photoOutput knows the new lens's supported RAW formats.
+        if photoOutput.isAppleProRAWEnabled { photoOutput.isAppleProRAWEnabled = false }
         if session.sessionPreset != preset, session.canSetSessionPreset(preset) { session.sessionPreset = preset }
         if !session.canAddInput(next) { session.sessionPreset = .inputPriority }
         guard session.canAddInput(next) else {

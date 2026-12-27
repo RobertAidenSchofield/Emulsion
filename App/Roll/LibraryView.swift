@@ -20,6 +20,15 @@ struct LibraryView: View {
     @State private var showingPhotos = false
     @State private var importing = 0
     @State private var failure: String?
+    @State private var showFavoritesOnly = false
+
+    private var favoriteCount: Int {
+        shots.filter { model.starredIDs.contains($0.id) }.count
+    }
+
+    private var displayedShots: [Shot] {
+        showFavoritesOnly ? shots.filter { model.starredIDs.contains($0.id) } : shots
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -86,7 +95,24 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Em.space4) {
                 HStack(alignment: .firstTextBaseline) {
-                    if !shots.isEmpty { Text("\(shots.count) imported").font(.subheadline).foregroundStyle(Em.inkMuted) }
+                    if !shots.isEmpty {
+                        Text(showFavoritesOnly ? "\(displayedShots.count) favorites" : "\(shots.count) imported")
+                            .font(.subheadline).foregroundStyle(Em.inkMuted)
+                    }
+                    if favoriteCount > 0 {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) { showFavoritesOnly.toggle() }
+                        } label: {
+                            Label("Favorites", systemImage: showFavoritesOnly ? "star.fill" : "star")
+                                .font(Em.label)
+                                .foregroundStyle(showFavoritesOnly ? Em.onAmber : Em.amber)
+                                .padding(.horizontal, Em.space3)
+                                .frame(minHeight: 32)
+                                .background(showFavoritesOnly ? Em.amber : Em.surfaceRaised, in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(showFavoritesOnly ? .isSelected : [])
+                    }
                     Spacer()
                     if !shots.isEmpty { importMenu }
                 }
@@ -117,13 +143,28 @@ struct LibraryView: View {
                     .padding(.vertical, Em.space8)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
-                        ForEach(shots) { shot in
+                        ForEach(displayedShots) { shot in
+                            let isStarred = model.starredIDs.contains(shot.id)
                             Button { onOpen(shot) } label: {
                                 ShotThumbnail(shot: shot, version: model.rollVersion, pending: model.pendingFrames.contains(shot.id))
                                     .overlay(RoundedRectangle(cornerRadius: Em.radiusSm).strokeBorder(selectedID == shot.id ? Em.amber : .clear, lineWidth: 2))
+                                    .overlay(alignment: .topTrailing) {
+                                        if isStarred {
+                                            Image(systemName: "star.fill")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundStyle(Em.amber)
+                                                .padding(5)
+                                                .background(.black.opacity(0.6), in: .circle)
+                                                .padding(4)
+                                        }
+                                    }
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                Button(isStarred ? "Unstar" : "Favorite", systemImage: isStarred ? "star.slash" : "star") {
+                                    model.toggleStar(shot.id)
+                                    if showFavoritesOnly && favoriteCount == 0 { showFavoritesOnly = false }
+                                }
                                 Button("Delete", systemImage: "trash", role: .destructive) {
                                     guard session.draft?.shot != shot else { return }
                                     try? LibraryStore.delete(shot)
@@ -131,7 +172,7 @@ struct LibraryView: View {
                                 }
                                 .disabled(session.draft?.shot == shot)
                             }
-                            .accessibilityLabel("Photo\(shot.isDeveloped ? "" : (model.pendingFrames.contains(shot.id) ? ", developing" : ", needs development"))")
+                            .accessibilityLabel("Photo\(isStarred ? ", favorite" : "")\(shot.isDeveloped ? "" : (model.pendingFrames.contains(shot.id) ? ", developing" : ", needs development"))")
                             .accessibilityHint("Edit")
                         }
                     }

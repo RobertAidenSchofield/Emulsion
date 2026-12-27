@@ -46,7 +46,7 @@ struct RollView: View {
     }
 
     private var bestFrames: FrameScores.Best { FrameScores.best(scores) }
-    private var best: Set<String> { bestFrames.ids }
+    private var best: Set<String> { bestFrames.ids.union(model.starredIDs) }
 
     var body: some View {
         GeometryReader { geo in
@@ -177,22 +177,40 @@ struct RollView: View {
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Em.space3), count: 3), spacing: Em.space3) {
             ForEach(shown, id: \.shot.id) { number, shot in
                 let isBest = best.contains(shot.id)
-                Button { onOpen(shot) } label: {
-                    VStack(alignment: .leading, spacing: Em.space1) {
+                let isStarred = model.starredIDs.contains(shot.id)
+                VStack(alignment: .leading, spacing: Em.space1) {
+                    Button { onOpen(shot) } label: {
                         ShotThumbnail(shot: shot, version: model.rollVersion, pending: model.pendingFrames.contains(shot.id))
                             .overlay(RoundedRectangle(cornerRadius: Em.radiusSm).strokeBorder(selectedID == shot.id ? Em.amber : .clear, lineWidth: 2))
                             .padding(isBest ? 3 : 0)
                             .overlay(RoundedRectangle(cornerRadius: Em.radiusSm + 3).strokeBorder(isBest ? Em.amber : .clear, lineWidth: 2))
-                        Text(String(format: "%02d", number) + (isBest ? " ★" : ""))
-                            .font(Em.edge)
-                            .foregroundStyle(isBest ? Color(hex: 0xffa630) : Color(hex: 0xa3a0a8))
-                        if let title = scores[shot.id]?.title {
-                            Text(title).font(.caption2).foregroundStyle(Color(hex: 0xd6d3d9)).lineLimit(1)
+                    }
+                    .buttonStyle(.plain)
+                    .overlay(alignment: .topTrailing) {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.15)) { model.toggleStar(shot.id) }
+                        } label: {
+                            Image(systemName: isStarred ? "star.fill" : "star")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(isStarred ? Em.amber : .white.opacity(0.85))
+                                .padding(6)
+                                .background(.black.opacity(0.6), in: .circle)
                         }
+                        .buttonStyle(.plain)
+                        .padding(isBest ? 6 : 4)
+                        .accessibilityLabel(isStarred ? "Unstar frame \(number)" : "Star frame \(number)")
+                    }
+                    Text(String(format: "%02d", number) + (isBest ? " ★" : ""))
+                        .font(Em.edge)
+                        .foregroundStyle(isBest ? Color(hex: 0xffa630) : Color(hex: 0xa3a0a8))
+                    if let title = scores[shot.id]?.title {
+                        Text(title).font(.caption2).foregroundStyle(Color(hex: 0xd6d3d9)).lineLimit(1)
                     }
                 }
-                .buttonStyle(.plain)
                 .contextMenu {
+                    Button(isStarred ? "Unstar frame" : "Star as best frame", systemImage: isStarred ? "star.slash" : "star") {
+                        model.toggleStar(shot.id)
+                    }
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         guard session.draft?.shot != shot else { return }
                         try? RollStore.delete(shot)
@@ -200,13 +218,14 @@ struct RollView: View {
                     }
                     .disabled(session.draft?.shot == shot)
                 }
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel("Frame \(number)\(scores[shot.id]?.title.map { ", " + $0 } ?? "")\(isBest ? ", best frame" : "")\(shot.isDeveloped ? "" : (model.pendingFrames.contains(shot.id) ? ", developing" : ", needs development"))")
             }
         }
 
         .overlay {
             if showBest && shown.isEmpty {
-                Text(scores.isEmpty ? "Scoring frames…" : "No standout frames on this roll yet.")
+                Text(scores.isEmpty ? "Scoring frames…" : "Tap the star on any frame to mark it as a best frame.")
                     .font(Em.callout).foregroundStyle(Color(hex: 0xa3a0a8)).padding(Em.space6)
             }
         }

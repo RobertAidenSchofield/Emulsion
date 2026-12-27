@@ -6,6 +6,7 @@ import UIKit
 enum Em {
     // MARK: Colour
     static let bg = color(0x0e0e10, 0xf6f4f0)
+    static let surfaceLowest = color(0x09090b, 0xffffff)
     static let surface = color(0x18181b, 0xffffff)
     static let surfaceRaised = color(0x232327, 0xefece6)
     static let line = color(0x2e2e33, 0xddd8cf)
@@ -36,13 +37,14 @@ enum Em {
     static let body = Font.body                                                   // 17/22 400
     static let callout = Font.subheadline                                         // 15/20 400
     static let label = Font.footnote.weight(.semibold)                            // 13/16 600
+    static let labelSm = Font.caption2.weight(.medium)                            // 11/14 500
     static let edge = Font.system(.caption2, design: .monospaced).weight(.semibold) // 11/14 600, tracked, uppercase
     static let readout = Font.system(.subheadline, design: .monospaced).weight(.medium).monospacedDigit() // 15/20 500
 
     // MARK: Space and shape
     static let space1: CGFloat = 4, space2: CGFloat = 8, space3: CGFloat = 12, space4: CGFloat = 16
     static let space6: CGFloat = 24, space8: CGFloat = 32, tapMin: CGFloat = 44
-    static let radiusSm: CGFloat = 8, radiusMd: CGFloat = 14, radiusLg: CGFloat = 22
+    static let radiusSm: CGFloat = 8, radiusMd: CGFloat = 14, radiusLg: CGFloat = 22, radiusXl: CGFloat = 24
 
     /// Category dot colour for a shelf group (logo layer colours; never state or text).
     static func groupDot(_ group: String) -> Color {
@@ -76,6 +78,7 @@ extension View {
 struct EmShutter: View {
     var busy = false
     var cancel = false
+    var haptics = true
     let action: () -> Void
 
     var body: some View {
@@ -88,7 +91,7 @@ struct EmShutter: View {
             .contentShape(.circle)
         }
         .buttonStyle(ShutterPress())
-        .sensoryFeedback(.impact(weight: .medium), trigger: busy) { old, new in !old && new }
+        .sensoryFeedback(.impact(weight: .medium), trigger: busy) { old, new in haptics && !old && new }
         .accessibilityLabel(cancel ? "Cancel timer" : (busy ? "Capturing" : "Shutter"))
     }
 
@@ -221,6 +224,40 @@ struct EmIconButton: View {
                 .background(Em.surfaceRaised, in: .circle)
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// Compact 36 pt circular icon button (44 pt accessible tap area) used in settings/export sheets.
+struct EmCircleButton: View {
+    let symbol: String
+    let label: String
+    var active = false
+    var size: CGFloat = 36
+    var hitSize: CGFloat = Em.tapMin
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size > 40 ? 18 : 15, weight: .medium))
+                .foregroundStyle(active ? Em.amber : Em.ink)
+                .frame(width: size, height: size)
+                .background(Em.surface, in: .circle)
+                .overlay(Circle().strokeBorder(Em.line, lineWidth: 1))
+                .frame(minWidth: hitSize, minHeight: hitSize)
+                .contentShape(.circle)
+        }
+        .buttonStyle(TactileScaleStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+struct TactileScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.easeOut(duration: 0.09), value: configuration.isPressed)
     }
 }
 

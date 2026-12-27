@@ -39,6 +39,47 @@ final class CameraModel {
         didSet { UserDefaults.standard.set(autoExposure, forKey: "autoExposure") }
     }
 
+    // MARK: Camera Settings Sheet Preferences
+
+    enum GrainPreset: String, CaseIterable {
+        case subtle = "Subtle"
+        case natural = "Natural"
+        case heavy = "Heavy"
+
+        var multiplier: Double {
+            switch self {
+            case .subtle: 0.65
+            case .natural: 1.0
+            case .heavy: 1.45
+            }
+        }
+    }
+
+    var showGrid: Bool = UserDefaults.standard.object(forKey: "showThirds") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(showGrid, forKey: "showThirds") }
+    }
+    var showLevel: Bool = UserDefaults.standard.object(forKey: "showLevel") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(showLevel, forKey: "showLevel") }
+    }
+    var shutterHaptics: Bool = UserDefaults.standard.object(forKey: "shutterHaptics") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(shutterHaptics, forKey: "shutterHaptics") }
+    }
+    var volumeShutter: Bool = UserDefaults.standard.object(forKey: "volumeShutter") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(volumeShutter, forKey: "volumeShutter") }
+    }
+    var grainPreset: GrainPreset = GrainPreset(rawValue: UserDefaults.standard.string(forKey: "grainPreset") ?? "") ?? .natural {
+        didSet { UserDefaults.standard.set(grainPreset.rawValue, forKey: "grainPreset") }
+    }
+
+    /// Manually starred frames (persisted across Roll and Library Favorites).
+    private(set) var starredIDs: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "starredShots") ?? []) {
+        didSet { UserDefaults.standard.set(Array(starredIDs), forKey: "starredShots") }
+    }
+
+    func toggleStar(_ shotID: String) {
+        if starredIDs.contains(shotID) { starredIDs.remove(shotID) } else { starredIDs.insert(shotID) }
+    }
+
     init() {
         if let renderer, let library = renderer.device.makeDefaultLibrary() {
             developer = try? FilmDeveloper(device: renderer.device, library: library)
@@ -163,6 +204,7 @@ final class CameraModel {
             self.info = info
             if !info.availableKinds.contains(rawKind), let first = info.availableKinds.first { rawKind = first }
             await applyExposure()
+            updateViewfinderStyle()
             sessionReady = true
             status = .running
         } catch {
@@ -313,7 +355,7 @@ final class CameraModel {
 
     var availableKinds: [RawKind] { info?.availableKinds ?? [] }
     var canShoot: Bool {
-        guard cameraVisible, sessionReady, !isFlipping, !isCapturing, let stock, luts[stock] != nil else { return false }
+        guard cameraVisible, sessionReady, !isFlipping, !isCapturing, filmRequests.pending == nil, let stock, luts[stock] != nil else { return false }
         return isFront || availableKinds.contains(rawKind)
     }
     var isFront: Bool { info?.isFront ?? false }
@@ -569,6 +611,9 @@ final class CameraModel {
                                 // Manual exposure is the photographer's: the Lab meter leaves it alone.
                                 autoExposure: useMeter, capturedAt: timestamp)
             recipe.look = look
+            if abs(recipe.look.grain - 1.0) < 0.001, grainPreset != .natural {
+                recipe.look.grain = grainPreset.multiplier
+            }
             if square { recipe.crop = "square" }
             if shape != .fourThree {
                 let portrait = Int(angle.rounded()).isMultiple(of: 180) == false
@@ -619,6 +664,9 @@ final class CameraModel {
                             rawKind: isRaw ? "RAW" : "Import", autoExposure: false,
                             capturedAt: LibraryStore.captureDate(of: url))
         recipe.look = FilmLookDefaults.look(for: film.id)
+        if abs(recipe.look.grain - 1.0) < 0.001, grainPreset != .natural {
+            recipe.look.grain = grainPreset.multiplier
+        }
         do {
             try shot.save(recipe)
             develop(url, stock: film, settings: recipe.settings(grainSeed: .random(in: .min ... .max)))

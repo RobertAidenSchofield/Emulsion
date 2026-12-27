@@ -89,9 +89,8 @@ struct CameraScreen: View {
     @Environment(\.openURL) private var openURL
     @State private var lastThumbnail: CGImage?
     @State private var showingDebug = false
+    @State private var showingSettings = false
     @State private var filmsOpen = UserDefaults.standard.bool(forKey: "EmulsionShowFilms")
-    @AppStorage("showThirds") private var showThirds = false
-    @AppStorage("showLevel") private var showLevel = false
     /// Where the last tap-to-focus landed, in viewfinder points; its id restarts the reticle animation.
     @State private var focusTap: (point: CGPoint, id: Int)?
     /// The exposure when an up/down drag on the viewfinder began; nil when not dragging.
@@ -183,8 +182,13 @@ struct CameraScreen: View {
         .background(HingeReader { model.hingeChanged($0, angle: $1) })
         .sensoryFeedback(.selection, trigger: model.stock?.id)
         // Camera Control (iPhone 16 and later) and the volume buttons: a full press takes the picture.
-        .onCameraCaptureEvent(isEnabled: tab == .camera) { event in
+        .onCameraCaptureEvent(isEnabled: tab == .camera && model.volumeShutter) { event in
             if event.phase == .ended { Task { await model.shutterPressed() } }
+        }
+        .sheet(isPresented: $showingSettings) {
+            CameraSettingsSheet(model: model, showingDebug: $showingDebug) { destination in
+                tab = destination
+            }
         }
         // The subject sees the film look on the outer display while you shoot on the inner one.
         // Only while the camera tab shows, and only when switched on: otherwise the outer display sleeps.
@@ -233,30 +237,21 @@ struct CameraScreen: View {
                             .padding(.bottom, 8)
                         }
                     }
-                if filmsOpen {
-                    quickFilms
-                        .frame(height: min(148, max(108, size.height * 0.18)))
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else {
-                    shootingControls
+                // Share one fixed control area to preserve the viewfinder framing.
+                Group {
+                    if filmsOpen {
+                        quickFilms.transition(.opacity)
+                    } else {
+                        VStack(spacing: 0) { shootingControls }
+                    }
                 }
+                .frame(height: min(124, max(104, size.height * 0.15)))
                 HStack {
                     rollButton.frame(width: 60)
                     Spacer()
                     shutter
                     Spacer()
-                    Group {
-                        if filmsOpen {
-                            Button { tab = .shelf } label: {
-                                Image(systemName: "square.grid.2x2").font(.title2)
-                                    .frame(width: 48, height: 48)
-                            }
-                            .accessibilityLabel("All films")
-                        } else {
-                            flipButton(onPicture: false)
-                        }
-                    }
-                    .frame(width: 60)
+                    flipButton(onPicture: false).frame(width: 60)
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 22)
@@ -352,42 +347,87 @@ struct CameraScreen: View {
         .accessibilityAction(named: model.isComparing ? "Restore film" : "Show unfiltered") { model.isComparing.toggle() }
     }
 
+    // Keep the requested swatch centered while preparing it. Only mark the
+    // committed stock as loaded. A failed or cancelled request recenters it.
+    private var carouselID: String? {
+        if let id = model.filmRequests.pending?.target, model.bagIDs.contains(id) { return id }
+        return model.stock?.id
+    }
+
+    private func centerFilm(_ id: String?) {
+        guard let id, id != carouselID, let film = model.bag.first(where: { $0.id == id }) else { return }
+        if id == model.stock?.id, model.luts[film] != nil {
+            model.cancelFilmRequest()
+        } else {
+            model.load(film)
+        }
+    }
+
     private var quickFilms: some View {
-        GeometryReader { geo in
-            let width = (geo.size.width - 32) / 3
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(model.bag) { film in
-                            let active = film.id == model.stock?.id
-                            Button {
-                                model.load(film)
-                                toggleFilms(false)
-                            } label: {
-                                VStack(spacing: 5) {
-                                    swatch(film)
-                                        .frame(width: width, height: max(44, geo.size.height - 46))
-                                        .background(Em.surfaceRaised).clipped()
-                                    Text(film.shortName).font(.subheadline).lineLimit(1).minimumScaleFactor(0.65)
-                                    Rectangle().fill(active ? Em.amber : .clear).frame(height: 2)
-                                }
-                                .frame(width: width)
-                            }
-                            .buttonStyle(.plain)
-                            .id(film.id)
-                            .accessibilityLabel(film.name)
-                            .accessibilityAddTraits(active ? .isSelected : [])
-                        }
-                    }
-                    .scrollTargetLayout()
-                    .padding(.horizontal, 8)
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { tab = .shelf } label: {
+                    Image(systemName: "square.grid.2x2").frame(width: 60, height: 44)
                 }
-                .scrollTargetBehavior(.viewAligned)
-                .onChange(of: model.stock?.id, initial: true) { _, id in
-                    if let id { proxy.scrollTo(id, anchor: .center) }
+                .accessibilityLabel("All films")
+                Button { toggleFilms(false) } label: {
+                    HStack(spacing: 6) {
+                        Text(model.stock?.shortName ?? "Films").font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+                }
+                .accessibilityHint("Close film strip")
+                let position = model.bag.isEmpty ? 0 : model.stockIndex + 1
+                Text(String(format: "%02d/%02d", position, model.bag.count))
+                    .font(.system(.caption, design: .monospaced)).frame(width: 60)
+                    .accessibilityLabel("Film \(position) of \(model.bag.count)")
+            }
+            GeometryReader { geo in
+                let width = max(76, geo.size.width / 4)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 9) {
+                            ForEach(model.bag) { film in
+                                let active = film.id == model.stock?.id
+                                Button {
+                                    if active && carouselID == film.id { toggleFilms(false) }
+                                    else { withAnimation(.snappy) { centerFilm(film.id) } }
+                                } label: {
+                                    swatch(film)
+                                        .frame(width: width, height: max(44, geo.size.height - 10))
+                                        .background(Em.surfaceRaised)
+                                        .overlay(alignment: .bottomLeading) {
+                                            LinearGradient(colors: [.clear, .black.opacity(0.88)], startPoint: .top, endPoint: .bottom)
+                                            Text(film.shortName).font(.caption.bold()).lineLimit(1)
+                                                .minimumScaleFactor(0.7).padding(5)
+                                        }
+                                        .clipShape(.rect(cornerRadius: 6))
+                                        .overlay {
+                                            if active {
+                                                RoundedRectangle(cornerRadius: 9).stroke(Em.amber, lineWidth: 2).padding(-3)
+                                            }
+                                        }
+                                }
+                                .id(film.id)
+                                .accessibilityLabel(film.name)
+                                .accessibilityAddTraits(active ? .isSelected : [])
+                            }
+                        }
+                        .padding(.vertical, 5)
+                        .scrollTargetLayout()
+                    }
+                    .contentMargins(.horizontal, (geo.size.width - width) / 2, for: .scrollContent)
+                    .scrollTargetBehavior(.viewAligned(anchor: .center))
+                    .scrollPosition(id: Binding(get: { carouselID }, set: centerFilm), anchor: .center)
+                    // The catalogue may arrive after the scroll view first lays out.
+                    .onChange(of: model.bag.map(\.id), initial: true) { _, ids in
+                        if let id = carouselID, ids.contains(id) { proxy.scrollTo(id, anchor: .center) }
+                    }
                 }
             }
         }
+        .buttonStyle(.plain)
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { drag in
             if drag.translation.height > max(25, abs(drag.translation.width)) { toggleFilms(false) }
         })
@@ -536,8 +576,8 @@ struct CameraScreen: View {
                     LinearKeyframe(0, duration: 0.2)
                 }
                 .allowsHitTesting(false)
-            if showThirds { DashedThirds() }
-            if showLevel && !model.isFront && !model.rearFacesUser {
+            if model.showGrid { DashedThirds() }
+            if model.showLevel && !model.isFront && !model.rearFacesUser {
                 LevelIndicator(captureAngle: model.captureRotationAngle, previewAngle: model.previewRotationAngle,
                                portraitAngle: model.portraitRotationAngle)
             }
@@ -753,7 +793,7 @@ struct CameraScreen: View {
     }
 
     private var shutter: some View {
-        EmShutter(busy: model.isCapturing, cancel: model.countdown != nil) { Task { await model.shutterPressed() } }
+        EmShutter(busy: model.isCapturing, cancel: model.countdown != nil, haptics: model.shutterHaptics) { Task { await model.shutterPressed() } }
             .disabled(model.countdown == nil && !model.canShoot)
     }
 
@@ -845,60 +885,13 @@ struct CameraScreen: View {
         return model.readout.map { ExposureStops.shutterLabel($0.seconds) } ?? "–"
     }
 
-    /// The settings that don't need to be at hand while shooting, and the other places.
+    /// Opens the dedicated Camera Settings sheet (guides, format, grain, timer, haptics, diagnostics, sections).
     private func settingsMenu() -> some View {
-        Menu {
-            #if DEBUG
-            Button("Toggle diagnostics") { showingDebug.toggle() }
-            #endif
-            Section("Camera") {
-                Toggle("Grid", isOn: $showThirds)
-                Toggle("Level", isOn: $showLevel)
-                if !model.isFront, model.availableKinds.count > 1 {
-                    Picker("RAW format", selection: $model.rawKind) {
-                        ForEach(model.availableKinds, id: \.self) { kind in
-                            Text(kind == .proRAW ? "Apple ProRAW" : "Bayer RAW").tag(kind)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                }
-                Picker("Flash", selection: $model.flash) {
-                    ForEach(FlashSetting.allCases, id: \.self) { Label($0.rawValue.capitalized, systemImage: $0.symbol).tag($0) }
-                }
-                .pickerStyle(.menu)
-                Picker("Self-timer", selection: $model.selfTimer) {
-                    Text("Off").tag(0)
-                    Text("3 seconds").tag(3)
-                    Text("10 seconds").tag(10)
-                }
-                .pickerStyle(.menu)
-                Picker("Exposure when developed", selection: $model.autoExposure) {
-                    Text("Lab meter").tag(true)
-                    Text("Keep the camera's").tag(false)
-                }
-                .pickerStyle(.menu)
-                .disabled(model.isManual)
-                Picker("Shape", selection: $model.aspect) {
-                    ForEach(CaptureAspect.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.menu)
-            }
-            Section {
-                if model.subjectViewAvailable { Toggle("Subject view", isOn: $model.subjectView) }
-                if FilmIntelligence.isAvailable {
-                    Button("Suggest films", systemImage: "sparkles") { Task { await model.suggestFilms() } }
-                        .disabled(model.isSuggesting)
-                }
-            }
-            Section {
-                Button("Library", systemImage: "photo.on.rectangle") { tab = .library }
-                Button("Roll", systemImage: "film") { tab = .roll }
-                Button("All films", systemImage: "square.grid.2x2") { tab = .shelf }
-            }
-        } label: {
+        Button { showingSettings = true } label: {
             Image(systemName: "slider.horizontal.3").font(.title3).foregroundStyle(Em.ink)
                 .frame(width: 44, height: 44).contentShape(.rect)
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Camera settings")
     }
 

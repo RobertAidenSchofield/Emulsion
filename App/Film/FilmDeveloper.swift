@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import Metal
 import simd
+import UniformTypeIdentifiers
 import Vision
 
 enum DevelopError: LocalizedError {
@@ -66,6 +67,26 @@ struct DevelopResult: Sendable {
     let seconds: Double
     /// "spectral" (full spektrafilm render with grain and halation) or "LUT" (colour only).
     let engine: String
+}
+
+enum ExportImageFormat: String, Sendable {
+    case jpeg
+    case tiff16
+}
+
+struct ExportMetadata: Sendable {
+    let stockName: String
+    let recipeSummary: String
+    let capturedAt: Date
+    let sourceURL: URL?
+}
+
+struct ExportRenderResult: Sendable {
+    let data: Data
+    let width: Int
+    let height: Int
+    let utTypeIdentifier: String
+    let fileExtension: String
 }
 
 /// Full-resolution film render of a captured RAW.
@@ -170,6 +191,105 @@ actor FilmDeveloper {
         }
         return DevelopResult(jpeg: jpeg, autoExposureEV: film.meterEV, width: Int(image.extent.width), height: Int(image.extent.height),
                              decoderVersion: film.decoderVersion, seconds: Date().timeIntervalSince(start), engine: film.engine)
+    }
+
+    /// Full export pipeline: renders from the GPU half-float film pipeline directly into either
+    /// JPEG or genuine 16-bit Display P3 lossless TIFF (`CIFormat.RGBA16`), optionally scaled to
+    /// `maxLongEdge`, with optional EXIF/IPTC/TIFF film-recipe metadata injection (or stripped when nil).
+    func export(_ source: FilmSource, stock: Stock, settings: DevelopSettings = .init(),
+                format: ExportImageFormat, maxLongEdge: CGFloat? = nil, quality: Double = 0.94,
+                metadata: ExportMetadata? = nil) async throws -> ExportRenderResult {
+        let film = try await renderFilm(source, stock: stock, settings: settings, maxPixels: nil, cacheScene: false)
+        var image = PhotoEditRenderer.apply(settings.edit, to: film.image)
+        if let maxLongEdge {
+            let longest = max(image.extent.width, image.extent.height)
+            if longest > maxLongEdge + 1 {
+                let scale = maxLongEdge / longest
+                image = image.applyingFilter("CILanczosScaleTransform", parameters: [
+                    kCIInputScaleKey: scale,
+                    kCIInputAspectRatioKey: 1.0,
+                ])
+            }
+        }
+        let width = Int(image.extent.width.rounded())
+        let height = Int(image.extent.height.rounded())
+
+        let rawData: Data
+        let utType: UTType
+        let fileExt: String
+        switch format {
+        case .tiff16:
+            guard let tiff = context.tiffRepresentation(of: image, format: .RGBA16, colorSpace: Self.displayP3) else {
+                throw DevelopError.gpu("16-bit TIFF encoding failed")
+            }
+            rawData = tiff
+            utType = .tiff
+            fileExt = "tiff"
+        case .jpeg:
+            guard let jpeg = context.jpegRepresentation(
+                of: image,
+                colorSpace: Self.displayP3,
+                options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: quality]
+            ) else {
+                throw DevelopError.gpu("JPEG encoding failed")
+            }
+            rawData = jpeg
+            utType = .jpeg
+            fileExt = "jpg"
+        }
+
+        let finalData: Data
+        if let metadata {
+            finalData = Self.embedMetadata(metadata, into: rawData, utType: utType) ?? rawData
+        } else {
+            finalData = rawData
+        }
+
+        return ExportRenderResult(
+            data: finalData,
+            width: width,
+            height: height,
+            utTypeIdentifier: utType.identifier,
+            fileExtension: fileExt
+        )
+    }
+
+    /// Losslessly copies encoded image bytes into a destination with source EXIF/GPS preserved
+    /// plus Emulsion's film stock and recipe tags (TIFF ImageDescription/Software, EXIF UserComment, IPTC Caption).
+    private static func embedMetadata(_ metadata: ExportMetadata, into imageData: Data, utType: UTType) -> Data? {
+        guard let imgSource = CGImageSourceCreateWithData(imageData as CFData, nil) else { return nil }
+        let outData = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(outData, utType.identifier as CFString, 1, nil) else { return nil }
+
+        var props: [CFString: Any] = [:]
+        if let sourceURL = metadata.sourceURL,
+           let origSource = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
+           let origProps = CGImageSourceCopyPropertiesAtIndex(origSource, 0, nil) as? [CFString: Any] {
+            if let exif = origProps[kCGImagePropertyExifDictionary] { props[kCGImagePropertyExifDictionary] = exif }
+            if let gps = origProps[kCGImagePropertyGPSDictionary] { props[kCGImagePropertyGPSDictionary] = gps }
+            if let tiff = origProps[kCGImagePropertyTIFFDictionary] { props[kCGImagePropertyTIFFDictionary] = tiff }
+        }
+
+        let description = "Emulsion · \(metadata.stockName) · \(metadata.recipeSummary)"
+
+        var tiffDict = (props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]) ?? [:]
+        tiffDict[kCGImagePropertyTIFFSoftware] = "Emulsion"
+        tiffDict[kCGImagePropertyTIFFImageDescription] = description
+        tiffDict.removeValue(forKey: kCGImagePropertyTIFFOrientation)
+        props[kCGImagePropertyTIFFDictionary] = tiffDict
+
+        var exifDict = (props[kCGImagePropertyExifDictionary] as? [CFString: Any]) ?? [:]
+        exifDict[kCGImagePropertyExifUserComment] = description
+        props[kCGImagePropertyExifDictionary] = exifDict
+
+        var iptcDict = (props[kCGImagePropertyIPTCDictionary] as? [CFString: Any]) ?? [:]
+        iptcDict[kCGImagePropertyIPTCCaptionAbstract] = description
+        iptcDict[kCGImagePropertyIPTCKeywords] = ["Emulsion", metadata.stockName]
+        props[kCGImagePropertyIPTCDictionary] = iptcDict
+
+        var error: Unmanaged<CFError>?
+        let ok = CGImageDestinationCopyImageSource(dest, imgSource, props as CFDictionary, &error)
+        return ok ? (outData as Data) : nil
     }
 
     /// Screen-sized render for the Develop screen. The decoded RAW is cached, so changing the

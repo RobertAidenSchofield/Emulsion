@@ -1,7 +1,9 @@
+import ImageIO
 import Metal
 import Observation
 import Photos
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Owned by the collection so folding the display cannot discard an edit.
 @MainActor @Observable
@@ -41,6 +43,7 @@ struct DevelopView: View {
     private var edit: DevelopModel? { session.draft }
     @State private var tiles: ShelfPreviews?
     @State private var showingShelf = false
+    @State private var showingExport = false
     @State private var showMixer = false
     @State private var bookDefaulted = false
     /// Whether a slider is being dragged: Reset waits until the finger lifts.
@@ -201,7 +204,7 @@ struct DevelopView: View {
                     if let adjustment = edit.adjustment {
                         Section(edit.tool.rawValue) {
                             ForEach(edit.adjustments, id: \.self) { option in
-                                Button { edit.adjustmentIndex = edit.adjustments.firstIndex(of: option) ?? 0 } label: {
+                                Button { edit.chooseAdjustment(option) } label: {
                                     if option == adjustment { Label(option.rawValue, systemImage: "checkmark") }
                                     else { Text(option.rawValue) }
                                 }
@@ -237,6 +240,9 @@ struct DevelopView: View {
             }
             .environment(sliders).preferredColorScheme(.dark)
         }
+        .sheet(isPresented: $showingExport) {
+            ExportSheet(edit: edit)
+        }
         .sheet(isPresented: $showingShelf) {
             if let tiles {
                 ShelfView(catalogue: edit.catalogue, bagIDs: model.bagIDs, current: edit.recipe.film,
@@ -254,10 +260,11 @@ struct DevelopView: View {
                 Button("Save here", systemImage: "checkmark") { Task { await edit.save() } }
             }
             Button("Save to Photos", systemImage: "photo.on.rectangle") { Task { await edit.saveToPhotos() } }
+            Button("Export & Share…", systemImage: "square.and.arrow.up") { showingExport = true }
             if edit.hasChanges {
                 Button("Revert", systemImage: "arrow.uturn.backward") { confirmingRevert = true }
             } else if shot.isDeveloped {
-                ShareLink("Share…", item: shot.jpeg)
+                ShareLink("Share JPEG…", item: shot.jpeg)
             }
         } label: {
             if edit.isSaving { ProgressView().tint(Em.amber) }
@@ -276,6 +283,13 @@ struct DevelopView: View {
             AdjustmentScale(value: edit.adjustmentValue, limit: edit.adjustmentLimit,
                             step: edit.adjustmentStep, label: edit.adjustment?.rawValue ?? "",
                             readout: edit.adjustmentText, change: edit.adjust)
+                .simultaneousGesture(DragGesture(minimumDistance: 2)
+                    .onChanged { _ in
+                        edit.listPinned = false
+                        edit.movingRuler = true
+                    }
+                    .onEnded { _ in edit.movingRuler = false })
+                .onDisappear { edit.movingRuler = false }
         }
         .padding(.horizontal, 18).padding(.top, 12)
     }
@@ -284,7 +298,13 @@ struct DevelopView: View {
         let primary: [EditTool] = [.film, .light, .colour, .crop]
         return HStack(spacing: 0) {
             ForEach(primary, id: \.self) { tool in
-                Button { edit.tool = tool } label: {
+                Button {
+                    if edit.tool == tool, edit.adjustment != nil {
+                        edit.listPinned.toggle()
+                    } else {
+                        edit.tool = tool
+                    }
+                } label: {
                     VStack(spacing: 5) {
                         Image(systemName: tool == .colour ? "circle.grid.2x2" : tool.symbol)
                             .font(.title2.weight(.light))
@@ -660,8 +680,66 @@ private struct DevelopPhoto: View {
                     .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .overlay(alignment: .leading) {
+                if compare, zoom <= 1.01, !edit.isComparing, let option = edit.adjustment {
+                    if edit.choosingAdjustment {
+                        adjustmentList(option, size: geo.size)
+                    } else if edit.tuningAdjustment {
+                        HStack(spacing: 8) {
+                            Text(option.rawValue)
+                            Text(edit.adjustmentText).foregroundStyle(Em.amber)
+                        }
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(.black.opacity(0.83), in: .capsule)
+                        .padding(.top, 20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+            }
+            .onChange(of: zoom > 1.01) { _, zoomed in
+                if zoomed { edit.listPinned = false }
+            }
         }
     }
+
+    private func adjustmentList(_ selected: PhotoAdjustment, size: CGSize) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ForEach(edit.adjustments, id: \.self) { option in
+                        let active = option == selected
+                        Button { edit.chooseAdjustment(option) } label: {
+                            Text(option.rawValue)
+                                .font(.subheadline.weight(active ? .semibold : .regular))
+                                .foregroundStyle(active ? Em.amber : .white)
+                                .padding(.horizontal, 10)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .background(active ? Em.amber.opacity(0.16) : .clear, in: .rect(cornerRadius: 9))
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                        .id(option)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: min(size.width * 0.62, listWidth),
+                   height: min(max(0, size.height - 32), CGFloat(edit.adjustments.count) * 44))
+            .padding(5)
+            .background(.black.opacity(0.88), in: .rect(cornerRadius: 15))
+            .padding(.leading, 9)
+            .onChange(of: selected, initial: true) { _, option in proxy.scrollTo(option) }
+            .allowsHitTesting(edit.listPinned)
+            .accessibilityAction(.escape) { edit.listPinned = false }
+            .sensoryFeedback(.selection, trigger: selected)
+        }
+    }
+
+    @ScaledMetric(relativeTo: .subheadline) private var listWidth: CGFloat = 112
 }
 
 /// The colour mixer: pick a hue, then move its hue, saturation and luminance.
@@ -980,12 +1058,28 @@ final class DevelopModel {
         didSet {
             guard tool != oldValue else { return }
             adjustmentIndex = 0
+            listPinned = false
             drag = nil
             if (tool == .crop) != (oldValue == .crop) { requestPreview(immediately: true) }
         }
     }
     var adjustmentIndex = 0
     private var drag: PhotoAdjustmentDrag?
+    #if DEBUG && targetEnvironment(simulator)
+    var listPinned = UserDefaults.standard.bool(forKey: "EmulsionAdjustmentList")
+    #else
+    var listPinned = false
+    #endif
+    var choosingAdjustment: Bool { listPinned || drag?.vertical == true }
+    var tuningAdjustment: Bool { drag?.vertical == false || movingRuler }
+    var movingRuler = false
+
+    func chooseAdjustment(_ option: PhotoAdjustment) {
+        guard let index = adjustments.firstIndex(of: option) else { return }
+        adjustmentIndex = index
+        listPinned = false
+    }
+
     var adjustments: [PhotoAdjustment] {
         switch tool {
         case .light: [.exposure, .contrast, .highlights, .shadows, .whites, .blacks]
@@ -1018,6 +1112,7 @@ final class DevelopModel {
     func dragAdjustment(_ delta: CGPoint?, width: CGFloat) {
         guard let delta, adjustment != nil, !isSaving else { drag = nil; return }
         if drag == nil {
+            listPinned = false
             drag = PhotoAdjustmentDrag(vertical: abs(delta.y) > abs(delta.x),
                                        initialIndex: adjustmentIndex, initialValue: adjustmentValue)
         }
@@ -1232,6 +1327,83 @@ final class DevelopModel {
         }
     }
 
+    struct ExportOutput: Sendable {
+        let url: URL
+        let width: Int
+        let height: Int
+        let byteCount: Int
+        let utTypeIdentifier: String
+    }
+
+    /// True if the underlying negative is a DNG RAW file.
+    var hasDNG: Bool { shot.dng.pathExtension.lowercased() == "dng" }
+
+    /// Concise recipe summary written into TIFF/EXIF/IPTC metadata when enabled.
+    var recipeSummaryText: String {
+        var parts: [String] = []
+        if abs(recipe.exposureEV) >= 0.05 { parts.append(String(format: "EV %+.1f", recipe.exposureEV)) }
+        if abs(recipe.warmth) >= 0.01 { parts.append(String(format: "Warmth %+.0f", recipe.warmth * 100)) }
+        if abs(recipe.look.grain - 1.0) >= 0.02 { parts.append(String(format: "Grain %.2f×", recipe.look.grain)) }
+        if abs(recipe.look.halation - 1.0) >= 0.02 { parts.append(String(format: "Halation %.2f×", recipe.look.halation)) }
+        if parts.isEmpty { parts.append(isSpectral ? "Spectral" : "LUT") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Full export pipeline: renders genuine 16-bit Display P3 TIFF or JPEG straight from the GPU
+    /// film pipeline at the requested resolution with optional EXIF/film-recipe metadata, or hands
+    /// back the original negative file when exporting RAW.
+    func exportFile(
+        format: ExportImageFormat?,
+        maxLongEdge: CGFloat?,
+        includeMetadata: Bool
+    ) async -> ExportOutput? {
+        guard let format else {
+            let url = shot.dng
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            let utType = UTType(filenameExtension: url.pathExtension)?.identifier ?? "com.adobe.raw-image"
+            var w = preview?.width ?? 0, h = preview?.height ?? 0
+            if let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+                if let pw = props[kCGImagePropertyPixelWidth] as? Int { w = pw }
+                if let ph = props[kCGImagePropertyPixelHeight] as? Int { h = ph }
+            }
+            return ExportOutput(url: url, width: w, height: h, byteCount: size, utTypeIdentifier: utType)
+        }
+        guard let stock else { return nil }
+        let meta: ExportMetadata? = includeMetadata
+            ? ExportMetadata(
+                stockName: stock.name,
+                recipeSummary: recipeSummaryText,
+                capturedAt: recipe.capturedAt,
+                sourceURL: shot.dng
+            )
+            : nil
+        do {
+            let rendered = try await developer.export(
+                shot.source,
+                stock: stock,
+                settings: recipe.settings(grainSeed: grainSeed),
+                format: format,
+                maxLongEdge: maxLongEdge,
+                metadata: meta
+            )
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(shot.id)_\(format.rawValue)_\(Int(Date.now.timeIntervalSince1970))")
+                .appendingPathExtension(rendered.fileExtension)
+            try rendered.data.write(to: url, options: .atomic)
+            return ExportOutput(
+                url: url,
+                width: rendered.width,
+                height: rendered.height,
+                byteCount: rendered.data.count,
+                utTypeIdentifier: rendered.utTypeIdentifier
+            )
+        } catch {
+            message = "Export failed: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
     func setComparing(_ on: Bool) {
         isComparing = on
         guard on, neutral == nil else { return }
@@ -1254,14 +1426,19 @@ enum PhotoLibrary {
         var errorDescription: String? { "Photos access is off. Allow adding photos in Settings › Emulsion." }
     }
 
-    /// Adds the JPEG as a new photo dated when it was shot.
-    static func add(jpeg: URL, capturedAt: Date) async throws {
+    /// Adds a JPEG, 16-bit TIFF, or DNG RAW file as a new photo dated when it was shot.
+    static func add(jpeg: URL, capturedAt: Date, uniformTypeIdentifier: String? = nil) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else { throw Failure.denied }
         try await PHPhotoLibrary.shared().performChanges {
             let request = PHAssetCreationRequest.forAsset()
             request.creationDate = capturedAt
-            request.addResource(with: .photo, fileURL: jpeg, options: nil)
+            let options = PHAssetResourceCreationOptions()
+            if let uniformTypeIdentifier {
+                options.uniformTypeIdentifier = uniformTypeIdentifier
+            }
+            options.originalFilename = jpeg.lastPathComponent
+            request.addResource(with: .photo, fileURL: jpeg, options: options)
         }
     }
 }
