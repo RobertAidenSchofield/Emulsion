@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 struct ExportSheet: View {
     let edit: DevelopModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     enum ExportFormat: String, CaseIterable {
         case jpeg = "JPEG"
@@ -92,164 +93,21 @@ struct ExportSheet: View {
                         }
                         .padding(.top, Em.space2)
 
-                        // Frame summary preview card
-                        HStack(spacing: Em.space3) {
-                            Group {
-                                if let image = edit.preview {
-                                    Image(decorative: image, scale: 1).resizable().scaledToFill()
-                                } else {
-                                    Em.surfaceLowest
+                        if horizontalSizeClass == .regular {
+                            HStack(alignment: .top, spacing: Em.space4) {
+                                VStack(alignment: .leading, spacing: Em.space4) {
+                                    summaryCard
+                                    shareSection
                                 }
+                                .frame(maxWidth: .infinity)
+
+                                optionsCard
+                                    .frame(maxWidth: .infinity)
                             }
-                            .frame(width: 64, height: 64)
-                            .clipShape(.rect(cornerRadius: Em.radiusSm))
-
-                            VStack(alignment: .leading, spacing: Em.space1) {
-                                Text(frameLabel)
-                                    .font(Em.headline)
-                                    .foregroundStyle(Em.ink)
-                                Text(metaLine)
-                                    .emEdge(Em.amber)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(Em.space3)
-                        .background(Em.surface, in: .rect(cornerRadius: Em.radiusLg))
-                        .overlay(RoundedRectangle(cornerRadius: Em.radiusLg).strokeBorder(Em.line, lineWidth: 1))
-
-                        // Format, Resolution, Border, Metadata card
-                        VStack(spacing: 0) {
-                            VStack(alignment: .leading, spacing: Em.space2) {
-                                Text("Format").font(Em.label).foregroundStyle(Em.ink)
-                                HStack(spacing: Em.space1) {
-                                    ForEach(ExportFormat.allCases, id: \.self) { fmt in
-                                        let on = format == fmt
-                                        Button {
-                                            withAnimation(.easeOut(duration: 0.12)) {
-                                                format = fmt
-                                                lastOutput = nil
-                                            }
-                                        } label: {
-                                            Text(fmt == .raw ? rawLabel : fmt.rawValue)
-                                                .font(Em.edge)
-                                                .foregroundStyle(on ? Em.onAmber : Em.ink)
-                                                .frame(maxWidth: .infinity, minHeight: 34)
-                                                .background(on ? Em.amber : Em.surfaceRaised, in: .capsule)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                            .padding(Em.space3)
-
-                            divider
-
-                            VStack(alignment: .leading, spacing: Em.space2) {
-                                Text("Resolution").font(Em.label).foregroundStyle(Em.ink)
-                                HStack(spacing: Em.space1) {
-                                    ForEach(ExportResolution.allCases, id: \.self) { res in
-                                        let on = resolution == res
-                                        Button {
-                                            withAnimation(.easeOut(duration: 0.12)) {
-                                                resolution = res
-                                                lastOutput = nil
-                                            }
-                                        } label: {
-                                            Text(res.rawValue)
-                                                .font(Em.labelSm.weight(.semibold))
-                                                .foregroundStyle(on ? Em.onAmber : Em.ink)
-                                                .frame(maxWidth: .infinity, minHeight: 34)
-                                                .background(on ? Em.amber : Em.surfaceRaised, in: .capsule)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .disabled(format == .raw)
-                                    }
-                                }
-                            }
-                            .padding(Em.space3)
-                            .opacity(format == .raw ? 0.45 : 1)
-
-                            divider
-
-                            Toggle(isOn: Binding(
-                                get: { edit.recipe.edit.border != .none },
-                                set: { on in
-                                    lastOutput = nil
-                                    edit.setEdit { $0.border = on ? .black : .none }
-                                }
-                            )) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("35mm Film Border").font(Em.label).foregroundStyle(Em.ink)
-                                    Text("Classic darkroom edge around frame").font(Em.labelSm).foregroundStyle(Em.inkMuted)
-                                }
-                            }
-                            .tint(Em.amber)
-                            .disabled(format == .raw)
-                            .opacity(format == .raw ? 0.45 : 1)
-                            .padding(Em.space3)
-
-                            divider
-
-                            Toggle(isOn: Binding(
-                                get: { includeMetadata },
-                                set: { includeMetadata = $0; lastOutput = nil }
-                            )) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("EXIF & Film Recipe").font(Em.label).foregroundStyle(Em.ink)
-                                    Text("Embed camera EXIF, film stock, and lab recipe").font(Em.labelSm).foregroundStyle(Em.inkMuted)
-                                }
-                            }
-                            .tint(Em.amber)
-                            .disabled(format == .raw)
-                            .opacity(format == .raw ? 0.45 : 1)
-                            .padding(Em.space3)
-                        }
-                        .background(Em.surface, in: .rect(cornerRadius: Em.radiusLg))
-                        .overlay(RoundedRectangle(cornerRadius: Em.radiusLg).strokeBorder(Em.line, lineWidth: 1))
-
-                        // Quick share destinations
-                        VStack(alignment: .leading, spacing: Em.space2) {
-                            Text("SHARE TO")
-                                .emEdge(Em.inkMuted)
-                                .padding(.horizontal, Em.space1)
-
-                            HStack(spacing: Em.space2) {
-                                Button {
-                                    Task { await prepareAndShare() }
-                                } label: {
-                                    shareTile(symbol: "square.and.arrow.up", title: "Share…", accent: true)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isExporting)
-
-                                Button {
-                                    Task { await saveInPlace() }
-                                } label: {
-                                    shareTile(symbol: "checkmark.circle", title: "Save Roll", accent: false)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isExporting)
-
-                                Button {
-                                    Task { await copyToClipboard() }
-                                } label: {
-                                    shareTile(symbol: "doc.on.doc", title: "Copy", accent: false)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isExporting || format == .raw)
-                                .opacity(format == .raw ? 0.45 : 1)
-
-                                if edit.hasChanges {
-                                    Button {
-                                        edit.revert()
-                                        lastOutput = nil
-                                        statusText = "Reverted edits"
-                                    } label: {
-                                        shareTile(symbol: "arrow.uturn.backward", title: "Revert", accent: false)
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
+                        } else {
+                            summaryCard
+                            optionsCard
+                            shareSection
                         }
 
                         if let statusText {
@@ -288,9 +146,9 @@ struct ExportSheet: View {
                     .padding(.horizontal, Em.space4)
                     .padding(.vertical, Em.space3)
                 }
-                .background(Em.bg)
+                .background(Color.black)
             }
-            .background(Em.bg.ignoresSafeArea())
+            .background(Color.black.ignoresSafeArea())
             .foregroundStyle(Em.ink)
             .toolbar(.hidden, for: .navigationBar)
             .sheet(item: Binding(
@@ -304,7 +162,170 @@ struct ExportSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Em.radiusXl)
-        .presentationBackground(Em.bg)
+        .presentationBackground(Color.black)
+    }
+
+    private var summaryCard: some View {
+        HStack(spacing: Em.space3) {
+            Group {
+                if let image = edit.preview {
+                    Image(decorative: image, scale: 1).resizable().scaledToFill()
+                } else {
+                    Em.surfaceLowest
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(.rect(cornerRadius: Em.radiusSm))
+
+            VStack(alignment: .leading, spacing: Em.space1) {
+                Text(frameLabel)
+                    .font(Em.headline)
+                    .foregroundStyle(Em.ink)
+                Text(metaLine)
+                    .emEdge(Em.amber)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(Em.space3)
+        .background(Em.surface, in: .rect(cornerRadius: Em.radiusLg))
+        .overlay(RoundedRectangle(cornerRadius: Em.radiusLg).strokeBorder(Em.line, lineWidth: 1))
+    }
+
+    private var optionsCard: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: Em.space2) {
+                Text("Format").font(Em.label).foregroundStyle(Em.ink)
+                HStack(spacing: Em.space1) {
+                    ForEach(ExportFormat.allCases, id: \.self) { fmt in
+                        let on = format == fmt
+                        Button {
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                format = fmt
+                                lastOutput = nil
+                            }
+                        } label: {
+                            Text(fmt == .raw ? rawLabel : fmt.rawValue)
+                                .font(Em.edge)
+                                .foregroundStyle(on ? Em.onAmber : Em.ink)
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background(on ? Em.amber : Em.surfaceRaised, in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(Em.space3)
+
+            divider
+
+            VStack(alignment: .leading, spacing: Em.space2) {
+                Text("Resolution").font(Em.label).foregroundStyle(Em.ink)
+                HStack(spacing: Em.space1) {
+                    ForEach(ExportResolution.allCases, id: \.self) { res in
+                        let on = resolution == res
+                        Button {
+                            withAnimation(.easeOut(duration: 0.12)) {
+                                resolution = res
+                                lastOutput = nil
+                            }
+                        } label: {
+                            Text(res.rawValue)
+                                .font(Em.labelSm.weight(.semibold))
+                                .foregroundStyle(on ? Em.onAmber : Em.ink)
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background(on ? Em.amber : Em.surfaceRaised, in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(format == .raw)
+                    }
+                }
+            }
+            .padding(Em.space3)
+            .opacity(format == .raw ? 0.45 : 1)
+
+            divider
+
+            Toggle(isOn: Binding(
+                get: { edit.recipe.edit.border != .none },
+                set: { on in
+                    lastOutput = nil
+                    edit.setEdit { $0.border = on ? .black : .none }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("35mm Film Border").font(Em.label).foregroundStyle(Em.ink)
+                    Text("Classic darkroom edge around frame").font(Em.labelSm).foregroundStyle(Em.inkMuted)
+                }
+            }
+            .tint(Em.amber)
+            .disabled(format == .raw)
+            .opacity(format == .raw ? 0.45 : 1)
+            .padding(Em.space3)
+
+            divider
+
+            Toggle(isOn: Binding(
+                get: { includeMetadata },
+                set: { includeMetadata = $0; lastOutput = nil }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("EXIF & Film Recipe").font(Em.label).foregroundStyle(Em.ink)
+                    Text("Embed camera EXIF, film stock, and lab recipe").font(Em.labelSm).foregroundStyle(Em.inkMuted)
+                }
+            }
+            .tint(Em.amber)
+            .disabled(format == .raw)
+            .opacity(format == .raw ? 0.45 : 1)
+            .padding(Em.space3)
+        }
+        .background(Em.surface, in: .rect(cornerRadius: Em.radiusLg))
+        .overlay(RoundedRectangle(cornerRadius: Em.radiusLg).strokeBorder(Em.line, lineWidth: 1))
+    }
+
+    private var shareSection: some View {
+        VStack(alignment: .leading, spacing: Em.space2) {
+            Text("SHARE TO")
+                .emEdge(Em.inkMuted)
+                .padding(.horizontal, Em.space1)
+
+            HStack(spacing: Em.space2) {
+                Button {
+                    Task { await prepareAndShare() }
+                } label: {
+                    shareTile(symbol: "square.and.arrow.up", title: "Share…", accent: true)
+                }
+                .buttonStyle(.plain)
+                .disabled(isExporting)
+
+                Button {
+                    Task { await saveInPlace() }
+                } label: {
+                    shareTile(symbol: "checkmark.circle", title: "Save Roll", accent: false)
+                }
+                .buttonStyle(.plain)
+                .disabled(isExporting)
+
+                Button {
+                    Task { await copyToClipboard() }
+                } label: {
+                    shareTile(symbol: "doc.on.doc", title: "Copy", accent: false)
+                }
+                .buttonStyle(.plain)
+                .disabled(isExporting || format == .raw)
+                .opacity(format == .raw ? 0.45 : 1)
+
+                if edit.hasChanges {
+                    Button {
+                        edit.revert()
+                        lastOutput = nil
+                        statusText = "Reverted edits"
+                    } label: {
+                        shareTile(symbol: "arrow.uturn.backward", title: "Revert", accent: false)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
     }
 
     private func shareTile(symbol: String, title: String, accent: Bool) -> some View {

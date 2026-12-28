@@ -38,6 +38,7 @@ struct DevelopView: View {
     @Bindable var session: EditSession
     var closePane: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var confirmingRevert = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private var edit: DevelopModel? { session.draft }
@@ -122,52 +123,75 @@ struct DevelopView: View {
             let division = geo.reservedRegions(kind: .division).first(where: { $0.isActive && ($0.frame.width > 0 || $0.frame.height > 0) })?.frame
             let verticalFold = division.flatMap { $0.height > $0.width ? $0 : nil }
             let horizontalFold = division.flatMap { $0.width > $0.height ? $0 : nil }
-            let wide = verticalFold != nil || (horizontalFold == nil && geo.size.width > geo.size.height && geo.size.width > 600)
+            let wide = verticalFold != nil || (horizontalFold == nil && (horizontalSizeClass == .regular || geo.size.width > geo.size.height))
             if let fold = horizontalFold {
-                // Tabletop: picture on the upper tilted screen, controls on the lower stable base.
+                // Tabletop: picture on the upper tilted screen, Hybrid controls on the stable lower base.
                 VStack(spacing: 0) {
                     photoPane(edit, both: false, stacked: false)
                         .padding(.horizontal, Em.space4)
                         .padding(.vertical, Em.space2)
                         .frame(height: max(fold.minY, 120))
-                    Color.clear.frame(height: fold.height)
-                    VStack(spacing: Em.space3) {
-                        toolBar(edit).padding(.horizontal, Em.space4).padding(.top, Em.space2)
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: Em.space4) {
-                                if let message = edit.message {
-                                    Text(message).font(Em.callout).foregroundStyle(Em.inkMuted)
-                                }
-                                toolPane(edit, columns: 2)
+                        .overlay(alignment: .top) { messageBanner(edit) }
+                    Color.clear
+                        .frame(height: max(fold.height, 12))
+                        .overlay(alignment: .top) { Em.line.opacity(0.45).frame(height: 1) }
+                        .overlay(alignment: .bottom) { Em.line.opacity(0.45).frame(height: 1) }
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        if edit.adjustment != nil {
+                            adjustmentPanel(edit)
+                        } else {
+                            ScrollView {
+                                toolPane(edit, columns: typeSize.isAccessibilitySize ? 1 : 2)
+                                    .padding(.horizontal, Em.space4).padding(.vertical, Em.space2)
                             }
-                            .padding(.horizontal, Em.space4)
-                            .padding(.bottom, Em.space3)
+                            .scrollBounceBehavior(.basedOnSize)
                         }
-                        .scrollBounceBehavior(.basedOnSize)
+                        Spacer(minLength: 0)
+                        editNavigation(edit)
                     }
-                    .frame(maxHeight: .infinity)
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .background(Color.black)
             } else if wide {
-                let photoWidth = verticalFold?.minX ?? max(geo.size.width - min(400, geo.size.width * 0.42), 0)
+                let inspectorWidth = min(max(geo.size.width * 0.38, 300), 400)
+                let photoWidth = verticalFold?.minX ?? max(geo.size.width - inspectorWidth, 0)
                 HStack(spacing: 0) {
                     photoPane(edit, both: true, stacked: geo.size.height > photoWidth)
                         .padding(Em.space3)
                         .frame(width: photoWidth)
-                    if let fold = verticalFold { Color.clear.frame(width: fold.width) }
-                    VStack(alignment: .leading, spacing: Em.space3) {
-                        toolBar(edit).padding(.horizontal, Em.space4).padding(.top, Em.space3)
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: Em.space4) {
-                                if let message = edit.message {
-                                    Text(message).font(Em.callout).foregroundStyle(Em.inkMuted)
-                                }
-                                toolPane(edit, columns: 1)
-                            }
-                            .padding(.horizontal, Em.space4)
-                            .padding(.bottom, Em.space4)
-                        }
-                        .scrollBounceBehavior(.basedOnSize)
+                        .overlay(alignment: .top) { messageBanner(edit) }
+                    if let fold = verticalFold {
+                        Color.clear.frame(width: fold.width)
+                    } else {
+                        Em.line.opacity(0.45).frame(width: 1)
                     }
+                    VStack(spacing: 0) {
+                        if edit.adjustment != nil {
+                            adjustmentPanel(edit)
+                            Em.line.opacity(0.45).frame(height: 1).padding(.top, Em.space2)
+                            ScrollView {
+                                wideAdjustmentList(edit)
+                                    .padding(.horizontal, Em.space4)
+                                    .padding(.vertical, Em.space3)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        } else {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: Em.space4) {
+                                    toolPane(edit, columns: 1)
+                                }
+                                .padding(.horizontal, Em.space4)
+                                .padding(.vertical, Em.space3)
+                            }
+                            .scrollBounceBehavior(.basedOnSize)
+                        }
+                        Em.line.opacity(0.45).frame(height: 1)
+                        editNavigation(edit)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
                 }
                 .onAppear {
                     // Open like a book: the negative on the page beside the print, once.
@@ -177,13 +201,7 @@ struct DevelopView: View {
                 VStack(spacing: 0) {
                     photoPane(edit, both: false, stacked: false)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay(alignment: .top) {
-                            if let message = edit.message {
-                                Text(message).font(.subheadline).foregroundStyle(.white)
-                                    .padding(8).background(.black.opacity(0.8)).padding(.top, 6)
-                                    .allowsHitTesting(false)
-                            }
-                        }
+                        .overlay(alignment: .top) { messageBanner(edit) }
                     if edit.adjustment != nil {
                         adjustmentPanel(edit)
                     } else {
@@ -202,7 +220,7 @@ struct DevelopView: View {
             ToolbarItem(placement: .principal) {
                 Menu {
                     if let adjustment = edit.adjustment {
-                        Section(edit.tool.rawValue) {
+                        Section(edit.tool.displayName) {
                             ForEach(edit.adjustments, id: \.self) { option in
                                 Button { edit.chooseAdjustment(option) } label: {
                                     if option == adjustment { Label(option.rawValue, systemImage: "checkmark") }
@@ -213,7 +231,7 @@ struct DevelopView: View {
                         Button("Reset \(adjustment.rawValue)") { edit.adjust(0) }
                     }
                     if edit.tool != .film && edit.isChanged(edit.tool) {
-                        Button("Reset \(edit.tool.rawValue)") { edit.reset(edit.tool) }
+                        Button("Reset \(edit.tool.displayName)") { edit.reset(edit.tool) }
                     }
                     Section("More tools") {
                         Button("Effects", systemImage: EditTool.effects.symbol) { edit.tool = .effects }
@@ -222,7 +240,7 @@ struct DevelopView: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(edit.adjustment?.rawValue ?? edit.tool.rawValue).lineLimit(1)
+                        Text(edit.adjustment?.rawValue ?? edit.tool.displayName).lineLimit(1)
                         Image(systemName: "chevron.down").font(.caption2)
                     }
                     .foregroundStyle(.white)
@@ -272,6 +290,74 @@ struct DevelopView: View {
         }
         .accessibilityLabel("Save and export")
         .disabled(edit.isSaving)
+    }
+
+    @ViewBuilder
+    private func messageBanner(_ edit: DevelopModel) -> some View {
+        if let message = edit.message {
+            Text(message).font(.subheadline).foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.black.opacity(0.82), in: .capsule)
+                .padding(.top, 8)
+                .allowsHitTesting(false)
+        }
+    }
+
+    /// Hybrid parameter selector for the regular-width inspector: mirrors the active
+    /// `AdjustmentScale` and stays in sync with swipe gestures and the top menu.
+    private func wideAdjustmentList(_ edit: DevelopModel) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(edit.adjustments, id: \.self) { option in
+                let selected = edit.adjustment == option
+                let changed = abs(edit.value(for: option)) > 0.0001
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) { edit.chooseAdjustment(option) }
+                } label: {
+                    HStack(spacing: Em.space2) {
+                        Circle()
+                            .fill(changed ? Em.amber : .clear)
+                            .frame(width: 6, height: 6)
+                        Text(option.rawValue)
+                            .font(.subheadline.weight(selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? Em.amber : .white)
+                        Spacer()
+                        Text(edit.formattedValue(for: option))
+                            .font(Em.readout)
+                            .foregroundStyle(selected ? Em.amber : (changed ? .white : Em.inkMuted))
+                    }
+                    .padding(.horizontal, Em.space3)
+                    .frame(minHeight: Em.tapMin)
+                    .background(selected ? Em.surface : .clear, in: .rect(cornerRadius: Em.radiusSm))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+
+            if edit.tool == .colour {
+                Button { showMixer = true } label: {
+                    HStack(spacing: Em.space2) {
+                        Image(systemName: "slider.horizontal.3").foregroundStyle(Em.amber)
+                        Text("Color mixer").font(.subheadline).foregroundStyle(.white)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(Em.inkMuted)
+                    }
+                    .padding(.horizontal, Em.space3)
+                    .frame(minHeight: Em.tapMin)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, Em.space2)
+            }
+
+            if edit.isChanged(edit.tool) {
+                Button("Reset \(edit.tool.displayName.lowercased())") { edit.reset(edit.tool) }
+                    .font(Em.label).foregroundStyle(Em.amber)
+                    .padding(.horizontal, Em.space3)
+                    .frame(minHeight: Em.tapMin)
+                    .padding(.top, Em.space1)
+            }
+        }
     }
 
     private func adjustmentPanel(_ edit: DevelopModel) -> some View {
@@ -472,38 +558,6 @@ struct DevelopView: View {
     }
 
     // MARK: Tools
-
-    /// Six tools that reflow at accessibility sizes, each an icon over its name; a dot marks the ones changed.
-    private func toolBar(_ edit: DevelopModel) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2),
-                                 count: typeSize.isAccessibilitySize ? 3 : 6), spacing: 2) {
-            ForEach(EditTool.allCases, id: \.self) { tool in
-                let on = edit.tool == tool
-                Button { withAnimation(.easeOut(duration: 0.15)) { edit.tool = tool } } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tool.symbol).font(.system(size: 16, weight: .semibold))
-                            .frame(height: 20)
-                        Text(tool.rawValue).font(.caption2.weight(.semibold)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .foregroundStyle(on ? Em.onAmber : Em.ink)
-                    .background(on ? Em.amber : .clear, in: .rect(cornerRadius: Em.radiusSm))
-                    .overlay(alignment: .topTrailing) {
-                        if edit.isChanged(tool) {
-                            Circle().fill(on ? Em.onAmber : Em.amber).frame(width: 5, height: 5).padding(6)
-                        }
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tool.rawValue)
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityValue(edit.isChanged(tool) ? "Changed" : "")
-            }
-        }
-        .padding(3)
-        .background(Em.surfaceRaised, in: .rect(cornerRadius: Em.radiusSm + 3))
-    }
 
     @ViewBuilder
     private func toolPane(_ edit: DevelopModel, columns: Int) -> some View {
@@ -852,6 +906,8 @@ enum PhotoAdjustment: String {
 enum EditTool: String, CaseIterable {
     case film = "Film", crop = "Crop", light = "Light", colour = "Colour", effects = "Effects", lab = "Lab"
 
+    var displayName: String { self == .colour ? "Color" : rawValue }
+
     var symbol: String {
         switch self {
         case .film: "film"
@@ -1092,14 +1148,23 @@ final class DevelopModel {
     }
     var adjustmentLimit: Double { adjustment == .exposure ? 2 : 1 }
     var adjustmentStep: Double { adjustment == .exposure ? 0.1 : 0.01 }
+    func value(for option: PhotoAdjustment) -> Double {
+        if let key = option.key { return recipe.edit[keyPath: key] }
+        return option == .exposure ? recipe.exposureEV : recipe.warmth
+    }
+
+    func formattedValue(for option: PhotoAdjustment) -> String {
+        let v = value(for: option)
+        return option == .exposure ? String(format: "%+.1f EV", v) : String(format: "%+.0f", v * 100)
+    }
+
     var adjustmentValue: Double {
         guard let adjustment else { return 0 }
-        if let key = adjustment.key { return recipe.edit[keyPath: key] }
-        return adjustment == .exposure ? recipe.exposureEV : recipe.warmth
+        return value(for: adjustment)
     }
     var adjustmentText: String {
-        adjustment == .exposure ? String(format: "%+.1f EV", adjustmentValue)
-            : String(format: "%+.0f", adjustmentValue * 100)
+        guard let adjustment else { return "" }
+        return formattedValue(for: adjustment)
     }
 
     func adjust(_ value: Double) {

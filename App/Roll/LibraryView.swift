@@ -21,6 +21,7 @@ struct LibraryView: View {
     @State private var importing = 0
     @State private var failure: String?
     @State private var showFavoritesOnly = false
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     private var favoriteCount: Int {
         shots.filter { model.starredIDs.contains($0.id) }.count
@@ -34,19 +35,26 @@ struct LibraryView: View {
         GeometryReader { geo in
             let bookFold = geo.reservedRegions(kind: .division)
                 .first(where: { $0.isActive && $0.frame.height > $0.frame.width && $0.frame.width > 0 })?.frame
+            let isTwoPane = bookFold != nil || horizontalSizeClass == .regular
+            let leftWidth = bookFold?.minX ?? min(max(geo.size.width * 0.42, 300), 420)
             Group {
-                if let d = bookFold {
+                if isTwoPane {
                     HStack(spacing: 0) {
                         NavigationStack { grid(onOpen: { shot in
                             guard shot != loupe else { return }
                             session.leave { loupe = shot; selectedID = shot.id }
-                        }) }.frame(width: d.minX)
-                        Em.line.frame(width: max(d.width, 1))
+                        }) }.frame(width: leftWidth)
+                        if let d = bookFold {
+                            Em.line.opacity(0.45).frame(width: max(d.width, 1))
+                        } else {
+                            Em.line.opacity(0.45).frame(width: 1)
+                        }
                         NavigationStack {
                             if let loupe { DevelopView(shot: loupe, model: model, session: session, closePane: { self.loupe = nil }).id(loupe.id) }
                             else { ContentUnavailableView("Pick a photo", systemImage: "photo",
                                                          description: Text("It opens here to edit.")) }
                         }
+                        .background(Color.black)
                         .environment(\.colorScheme, .dark)
                     }
                 } else {
@@ -56,11 +64,11 @@ struct LibraryView: View {
                     }
                 }
             }
-            .onChange(of: bookFold != nil) { _, isBook in
-                if isBook, let active = path.last {
+            .onChange(of: isTwoPane) { _, split in
+                if split, let active = path.last {
                     loupe = active
                     path.removeAll()
-                } else if !isBook, let active = loupe, path.isEmpty {
+                } else if !split, let active = loupe, path.isEmpty {
                     path = [active]
                     loupe = nil
                 }

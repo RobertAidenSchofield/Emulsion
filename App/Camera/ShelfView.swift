@@ -16,6 +16,7 @@ struct ShelfView: View {
     let onChoose: (Stock) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var query = ""
     @State private var group: String?
     /// Only the films that run the spectral engine.
@@ -42,6 +43,12 @@ struct ShelfView: View {
         return hits + catalogue.groups.flatMap { g in matches.filter { $0.group == g && !(mood?.ids.contains($0.id) ?? false) } }
     }
 
+    /// Even column counts (2 compact, 4 regular) so tiles divide cleanly across iPhone Duo's fold.
+    private var gridColumns: [GridItem] {
+        let count = typeSize.isAccessibilitySize ? 1 : (horizontalSizeClass == .regular ? 4 : 2)
+        return Array(repeating: GridItem(.flexible(), spacing: Em.space2), count: count)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -61,8 +68,7 @@ struct ShelfView: View {
                             }
                             .padding(.top, Em.space2)
                             .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Em.space2), count: typeSize.isAccessibilitySize ? 1 : 2),
-                                      spacing: Em.space2) {
+                            LazyVGrid(columns: gridColumns, spacing: Em.space2) {
                                 ForEach(stocks) { tile($0) }
                             }
                         }
@@ -78,7 +84,7 @@ struct ShelfView: View {
                 if let current, let film = catalogue.stock(current) {
                     Label("\(embedded ? "Loaded" : "Selected") · \(film.name)", systemImage: "checkmark.circle.fill")
                         .font(Em.label).foregroundStyle(Em.amberInk).padding(Em.space2)
-                        .frame(maxWidth: .infinity).background(Em.bg)
+                        .frame(maxWidth: .infinity).background(embedded ? Color.black : Em.bg)
                 }
             }
             .background(embedded ? Color.black : Em.bg)
@@ -159,8 +165,7 @@ struct ShelfView: View {
             }
             .padding(.top, Em.space2)
             .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Em.space2), count: typeSize.isAccessibilitySize ? 1 : 2),
-                      spacing: Em.space2) {
+            LazyVGrid(columns: gridColumns, spacing: Em.space2) {
                 ForEach(stocks) { tile($0) }
             }
         }

@@ -21,6 +21,7 @@ struct RollView: View {
     @State private var selectedID: String?
     @State private var rollTitle: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// Rolls with at least one frame on disk, newest first, plus loose frames from before rolls.
     private var rolls: [FilmRoll] {
@@ -52,20 +53,27 @@ struct RollView: View {
         GeometryReader { geo in
             let bookFold = geo.reservedRegions(kind: .division)
                 .first(where: { $0.isActive && $0.frame.height > $0.frame.width && $0.frame.width > 0 })?.frame
+            let isTwoPane = bookFold != nil || horizontalSizeClass == .regular
+            let leftWidth = bookFold?.minX ?? min(max(geo.size.width * 0.42, 300), 420)
             Group {
-                if let d = bookFold {
-                    // Light table: roll | crease | loupe.
+                if isTwoPane {
+                    // Light table on regular width (open flat) and book-fold: roll | crease | loupe.
                     HStack(spacing: 0) {
                         NavigationStack { sheet(onOpen: { shot in
                             guard shot != loupe else { return }
                             session.leave { loupe = shot; selectedID = shot.id }
-                        }) }.frame(width: d.minX)
-                        Em.line.frame(width: max(d.width, 1))
+                        }) }.frame(width: leftWidth)
+                        if let d = bookFold {
+                            Em.line.opacity(0.45).frame(width: max(d.width, 1))
+                        } else {
+                            Em.line.opacity(0.45).frame(width: 1)
+                        }
                         NavigationStack {
                             if let loupe { DevelopView(shot: loupe, model: model, session: session, closePane: { self.loupe = nil }).id(loupe.id) }
                             else { ContentUnavailableView("Pick a frame", systemImage: "rectangle.on.rectangle",
                                                          description: Text("It opens here, under the loupe.")) }
                         }
+                        .background(Color.black)
                         .environment(\.colorScheme, .dark)
                     }
                 } else {
@@ -75,11 +83,11 @@ struct RollView: View {
                     }
                 }
             }
-            .onChange(of: bookFold != nil) { _, isBook in
-                if isBook, let active = path.last {
+            .onChange(of: isTwoPane) { _, split in
+                if split, let active = path.last {
                     loupe = active
                     path.removeAll()
-                } else if !isBook, let active = loupe, path.isEmpty {
+                } else if !split, let active = loupe, path.isEmpty {
                     path = [active]
                     loupe = nil
                 }
@@ -172,9 +180,10 @@ struct RollView: View {
     }
 
     /// Dark card of frames whatever the theme: a contact sheet is a print of negatives.
+    /// Uses an even column count (2) so frames divide cleanly on either side of a fold.
     private func contactSheet(onOpen: @escaping (Shot) -> Void) -> some View {
         let shown = showBest ? frames.filter { best.contains($0.shot.id) } : frames
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Em.space3), count: 3), spacing: Em.space3) {
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Em.space3), count: 2), spacing: Em.space3) {
             ForEach(shown, id: \.shot.id) { number, shot in
                 let isBest = best.contains(shot.id)
                 let isStarred = model.starredIDs.contains(shot.id)
