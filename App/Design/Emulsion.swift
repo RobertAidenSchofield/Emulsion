@@ -79,15 +79,17 @@ struct EmShutter: View {
     var busy = false
     var cancel = false
     var haptics = true
+    var diameter: CGFloat = 76
     let action: () -> Void
 
     var body: some View {
+        let inner = max(diameter - 14, 44)
         Button(action: action) {
             ZStack {
-                Circle().strokeBorder(.white, lineWidth: 4).frame(width: 76, height: 76)
-                Circle().fill(.white.opacity(busy ? 0.55 : 1)).frame(width: 62, height: 62)
+                Circle().strokeBorder(.white, lineWidth: 4).frame(width: diameter, height: diameter)
+                Circle().fill(.white.opacity(busy ? 0.55 : 1)).frame(width: inner, height: inner)
             }
-            .overlay { if cancel { Text("Cancel").font(Em.label).foregroundStyle(.black).frame(width: 58).lineLimit(1).minimumScaleFactor(0.4) } }
+            .overlay { if cancel { Text("Cancel").font(Em.label).foregroundStyle(.black).frame(width: inner - 4).lineLimit(1).minimumScaleFactor(0.4) } }
             .contentShape(.circle)
         }
         .buttonStyle(ShutterPress())

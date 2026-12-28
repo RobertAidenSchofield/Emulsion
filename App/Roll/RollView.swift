@@ -10,6 +10,7 @@ struct RollView: View {
     /// Shown as a tab (no Done button) rather than a sheet.
     var embedded = false
     var openCamera: (() -> Void)? = nil
+    var onSwitchCollection: (() -> Void)? = nil
 
     @State private var shots: [Shot] = []
     @State private var selectedRoll: String?          // nil = the most recent roll
@@ -22,6 +23,7 @@ struct RollView: View {
     @State private var rollTitle: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
 
     /// Rolls with at least one frame on disk, newest first, plus loose frames from before rolls.
     private var rolls: [FilmRoll] {
@@ -147,11 +149,25 @@ struct RollView: View {
         .background(Color.black)
         .foregroundStyle(Em.ink)
         .toolbar {
-            if !embedded { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            if !embedded {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            } else if toolbarVerticalEdge != nil {
+                if let openCamera {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: openCamera) { Label("Camera", systemImage: "chevron.down") }
+                    }
+                }
+                if let onSwitchCollection {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(action: onSwitchCollection) { Label("Library", systemImage: "photo.on.rectangle") }
+                            .tint(Em.amber)
+                    }
+                }
+            }
         }
         .toolbarBackground(.hidden, for: .navigationBar)
-        // As a tab there is nothing in the bar: give its height to the content.
-        .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
+        // On iPhone Duo, show the native bar so controls sit in the 84 pt vertical bar instead of taking top height.
+        .toolbar(embedded && toolbarVerticalEdge == nil ? .hidden : .automatic, for: .navigationBar)
     }
 
     private func caption(_ roll: FilmRoll) -> String {

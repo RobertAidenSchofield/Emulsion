@@ -12,6 +12,7 @@ struct RootView: View {
     @State private var hidesNavigation = false
     @State private var replacement: Stock?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
 
     private func choose(_ stock: Stock) {
         if model.bagIDs.contains(stock.id) {
@@ -28,21 +29,25 @@ struct RootView: View {
             CameraScreen(model: model, liveTiles: liveTiles, tab: $tab, choose: choose)
                 .environment(\.colorScheme, .dark)
                 .modifier(FakeScreenSize())
+                .ignoresSafeArea(.container, edges: .horizontal)
                 .accessibilityHidden(tab != .camera)
                 .allowsHitTesting(tab == .camera)
 
             if tab != .camera {
                 VStack(spacing: 0) {
-                    if !hidesNavigation { CollectionHeader(selection: $tab) }
+                    if !hidesNavigation && toolbarVerticalEdge == nil { CollectionHeader(selection: $tab) }
                     if tab == .shelf, let catalogue = model.catalogue, let previews = shelfPreviews {
                         ShelfView(catalogue: catalogue, bagIDs: model.bagIDs, current: model.stock?.id,
                                   previews: previews, live: liveTiles, embedded: true,
+                                  onOpenCamera: { tab = .camera },
                                   onAddToBag: { model.addToBag($0, replacing: $1); tab = .camera },
                                   onChoose: choose)
                     } else if tab == .roll {
-                        RollView(model: model, embedded: true, openCamera: { tab = .camera })
+                        RollView(model: model, embedded: true, openCamera: { tab = .camera },
+                                 onSwitchCollection: { tab = .library })
                     } else if tab == .library {
-                        LibraryView(model: model)
+                        LibraryView(model: model, openCamera: { tab = .camera },
+                                    onSwitchCollection: { tab = .roll })
                     }
                 }
                 .background(Color.black.ignoresSafeArea())
@@ -51,6 +56,8 @@ struct RootView: View {
                 .transition(.opacity)
             }
         }
+        .toolbarVerticalBehavior(tab == .camera ? .disabled : .automatic)
+        .statusBarHidden(tab == .camera)
         .transaction { if reduceMotion { $0.animation = nil; $0.disablesAnimations = true } }
         .task {
             shelfPreviews = ShelfPreviews(renderer: model.renderer)
@@ -88,6 +95,7 @@ struct CameraScreen: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
     @State private var lastThumbnail: CGImage?
     @State private var showingDebug = false
     @State private var showingSettings = false
@@ -146,16 +154,20 @@ struct CameraScreen: View {
     }
 
     var body: some View {
-        // Stay inside the system safe area so iPhone Duo's trailing vertical-bar region never clips
-        // or swallows taps; every camera control lives in the safe main area and adapts around
-        // active division (fold) and occlusion (camera) reserved regions.
+        // On iPhone Duo, `toolbarVerticalBehavior(.disabled)` gives the camera the full display
+        // width (466×678 outer, 951×669 inner). On the outer screen, controls move into an 84 pt
+        // hardware-edge rail so the 4:3 viewfinder fills the full 382 pt canvas without letterboxing.
         GeometryReader { geo in
             let main = geo.size
             let division = geo.reservedRegions(kind: .division).first(where: { $0.isActive && ($0.frame.width > 0 || $0.frame.height > 0) })?.frame
             let cameras = geo.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
             let isWide = horizontalSizeClass == .regular || main.width > main.height
+            let fakeStrip = CGFloat(UserDefaults.standard.double(forKey: "EmulsionSideStrip"))
+            let railEdge: HorizontalEdge? = toolbarVerticalEdge ?? (fakeStrip >= 56 ? .trailing : nil)
+            let railWidth: CGFloat = railEdge != nil ? max(fakeStrip, 84) : 0
+            let useOuterRail = division == nil && !isWide && railEdge != nil && (main.width - railWidth) >= 280
             // On the inner display nothing may sit under the under-display camera while it's on:
-            // the pages start below it. (Outer portrait display: cameraBar clears it directly.)
+            // the pages start below it. (Outer portrait display clears it directly in the rail or bar.)
             let pagesTop = (division == nil && !isWide) ? 0 : min(cameras.filter { $0.minY < 80 && $0.minX < main.width && $0.height < 120 }.map(\.maxY).max() ?? 0, 80)
             Group {
                 if let d = division, d.width > d.height {
@@ -164,8 +176,10 @@ struct CameraScreen: View {
                     sideBySidePages(division: d, size: main)     // inner display, fold down the middle (book)
                 } else if isWide {
                     wideLayout(size: main)                       // inner display open flat
+                } else if useOuterRail, let edge = railEdge {
+                    outerDuoPortrait(size: main, railEdge: edge, railWidth: railWidth, occlusions: cameras)
                 } else {
-                    compactPortrait(size: main)                  // outer display, standard iPhones, Split View
+                    compactPortrait(size: main)                  // standard iPhones, narrow Split View
                 }
             }
             .padding(.top, pagesTop)
@@ -182,11 +196,14 @@ struct CameraScreen: View {
         .onDisappear { compareWhileHeld(false); model.setCameraVisible(false) }
         .onChange(of: model.isManual) { _, isManual in if !isManual { dial = nil } }
         .background(HingeReader { model.hingeChanged($0, angle: $1) })
-        .sensoryFeedback(.selection, trigger: model.stock?.id)
-        // Camera Control (iPhone 16 and later) and the volume buttons: a full press takes the picture.
-        .onCameraCaptureEvent(isEnabled: tab == .camera && model.volumeShutter) { event in
-            if event.phase == .ended { Task { await model.shutterPressed() } }
+        // Keep `_AVKit_SwiftUI`'s UIView wrapper in `.background` so it never clips touches in the outer rail.
+        .background {
+            Color.clear
+                .onCameraCaptureEvent(isEnabled: tab == .camera && model.volumeShutter) { event in
+                    if event.phase == .ended { Task { await model.shutterPressed() } }
+                }
         }
+        .sensoryFeedback(.selection, trigger: model.stock?.id)
         .sheet(isPresented: $showingSettings) {
             CameraSettingsSheet(model: model, showingDebug: $showingDebug) { destination in
                 tab = destination
@@ -250,7 +267,88 @@ struct CameraScreen: View {
         .background(Color.black)
     }
 
-    /// Compact portrait: outer Duo display, standard iPhones, and 50/50 Split View.
+    /// iPhone Duo outer screen (466×678 pt): full-width 382 pt viewfinder + EV/film strip on
+    /// the main canvas, and an 84 pt hardware-edge rail holding utility controls above and the
+    /// shutter/roll/flip thumb cluster below (clear of the outer front camera occlusion).
+    private func outerDuoPortrait(size: CGSize, railEdge: HorizontalEdge, railWidth: CGFloat, occlusions: [CGRect]) -> some View {
+        let railMinX: CGFloat = railEdge == .leading ? 0 : size.width - railWidth
+        let railRect = CGRect(x: railMinX, y: 0, width: railWidth, height: size.height)
+        let hits = occlusions.map { $0.intersection(railRect) }.filter { !$0.isNull && $0.width > 1 && $0.height > 1 }
+        let topClear = max(hits.filter { $0.midY < size.height / 2 }.map(\.maxY).max() ?? 0, 54)
+        let bottomClear = max(hits.filter { $0.midY >= size.height / 2 }.map { size.height - $0.minY }.max() ?? 0, 14)
+
+        let canvas = VStack(spacing: 0) {
+            cameraViewfinder
+            Group {
+                if filmsOpen {
+                    quickFilms(closable: true).transition(.opacity)
+                } else {
+                    VStack(spacing: 0) { shootingControls(showFilmToggle: true) }
+                }
+            }
+            .frame(height: min(124, max(100, size.height * 0.165)))
+            .padding(.bottom, 6)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        let rail = VStack(spacing: 0) {
+            VStack(spacing: 4) {
+                settingsMenu()
+                    .overlay(alignment: .topTrailing) {
+                        if model.selfTimer > 0 {
+                            Text("\(model.selfTimer)s").font(.caption2.bold()).foregroundStyle(Em.amber)
+                                .offset(x: 4, y: -2).allowsHitTesting(false)
+                        }
+                    }
+                flashButton(onPicture: false)
+                rawBadge
+                Button {
+                    model.setManual(!model.isManual)
+                    dial = model.isManual ? .iso : nil
+                    filmsOpen = false
+                } label: {
+                    Text(model.isManual ? "M" : "A").font(.headline)
+                        .foregroundStyle(model.isManual ? Em.amber : Em.ink)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(model.isManual ? "Manual exposure" : "Auto exposure")
+                .accessibilityHint("Switch exposure mode")
+            }
+
+            Spacer(minLength: Em.space2)
+
+            VStack(spacing: 14) {
+                flipButton(onPicture: false)
+                EmShutter(busy: model.isCapturing, cancel: model.countdown != nil, haptics: model.shutterHaptics, diameter: 68) {
+                    Task { await model.shutterPressed() }
+                }
+                .disabled(model.countdown == nil && !model.canShoot)
+                rollButton
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.top, topClear)
+        .padding(.bottom, bottomClear)
+        .frame(width: railWidth, height: size.height)
+        .background(Color.black)
+
+        return HStack(spacing: 0) {
+            if railEdge == .leading {
+                rail
+                Em.line.opacity(0.35).frame(width: 1)
+                canvas
+            } else {
+                canvas
+                Em.line.opacity(0.35).frame(width: 1)
+                rail
+            }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .onChange(of: tab) { _, new in if new == .camera { filmsOpen = false } }
+        .onChange(of: filmsOpen) { _, shown in if shown { dial = nil } }
+    }
+
+    /// Compact portrait: standard iPhones and narrow Split View.
     private func compactPortrait(size: CGSize) -> some View {
         VStack(spacing: 0) {
             cameraBar(includeOcclusionTop: true)

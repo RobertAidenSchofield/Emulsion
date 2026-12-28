@@ -159,6 +159,7 @@ struct ExportSheet: View {
             }
         }
         .environment(\.colorScheme, .dark)
+        .toolbarVerticalBehavior(.disabled)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Em.radiusXl)

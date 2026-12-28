@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// the photos on the left page, the one being edited on the right.
 struct LibraryView: View {
     let model: CameraModel
+    var openCamera: (() -> Void)? = nil
+    var onSwitchCollection: (() -> Void)? = nil
 
     @State private var shots: [Shot] = []
     @State private var path: [Shot] = []
@@ -22,6 +24,7 @@ struct LibraryView: View {
     @State private var failure: String?
     @State private var showFavoritesOnly = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
 
     private var favoriteCount: Int {
         shots.filter { model.starredIDs.contains($0.id) }.count
@@ -122,7 +125,7 @@ struct LibraryView: View {
                         .accessibilityAddTraits(showFavoritesOnly ? .isSelected : [])
                     }
                     Spacer()
-                    if !shots.isEmpty { importMenu }
+                    if !shots.isEmpty && toolbarVerticalEdge == nil { importMenu }
                 }
                 .padding(.top, Em.space2)
                 if shots.isEmpty {
@@ -191,7 +194,29 @@ struct LibraryView: View {
         }
         .background(Color.black)
         .foregroundStyle(Em.ink)
-        .toolbar(.hidden, for: .navigationBar)
+        .toolbar {
+            if toolbarVerticalEdge != nil {
+                if let openCamera {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: openCamera) { Label("Camera", systemImage: "chevron.down") }
+                    }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Button("From Photos", systemImage: "photo.on.rectangle") { showingPhotos = true }
+                        Button("From Files", systemImage: "folder") { showingFiles = true }
+                    } label: {
+                        Label("Import", systemImage: "plus")
+                    }
+                    .tint(Em.amber)
+                    if let onSwitchCollection {
+                        Button(action: onSwitchCollection) { Label("Roll", systemImage: "film") }
+                    }
+                }
+            }
+        }
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar(toolbarVerticalEdge == nil ? .hidden : .automatic, for: .navigationBar)
     }
 
     private var importMenu: some View {

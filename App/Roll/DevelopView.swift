@@ -39,6 +39,7 @@ struct DevelopView: View {
     var closePane: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
     @State private var confirmingRevert = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private var edit: DevelopModel? { session.draft }
@@ -84,13 +85,18 @@ struct DevelopView: View {
         .environment(sliders)
         .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Cancel") {
+            ToolbarItem(placement: .cancellationAction) {
+                Button {
                     session.leave {
                         if let closePane { closePane() } else { dismiss() }
                     }
+                } label: {
+                    if toolbarVerticalEdge != nil {
+                        Label("Cancel", systemImage: "xmark")
+                    } else {
+                        Text("Cancel").foregroundStyle(.white)
+                    }
                 }
-                .foregroundStyle(.white)
                 .disabled(edit?.isSaving == true)
             }
             .sharedBackgroundVisibility(.hidden)
@@ -217,38 +223,20 @@ struct DevelopView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Menu {
-                    if let adjustment = edit.adjustment {
-                        Section(edit.tool.displayName) {
-                            ForEach(edit.adjustments, id: \.self) { option in
-                                Button { edit.chooseAdjustment(option) } label: {
-                                    if option == adjustment { Label(option.rawValue, systemImage: "checkmark") }
-                                    else { Text(option.rawValue) }
-                                }
-                            }
-                        }
-                        Button("Reset \(adjustment.rawValue)") { edit.adjust(0) }
-                    }
-                    if edit.tool != .film && edit.isChanged(edit.tool) {
-                        Button("Reset \(edit.tool.displayName)") { edit.reset(edit.tool) }
-                    }
-                    Section("More tools") {
-                        Button("Effects", systemImage: EditTool.effects.symbol) { edit.tool = .effects }
-                        Button("Lab", systemImage: EditTool.lab.symbol) { edit.tool = .lab }
-                        Button("Color mixer", systemImage: "slider.horizontal.3") { showMixer = true }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(edit.adjustment?.rawValue ?? edit.tool.displayName).lineLimit(1)
-                        Image(systemName: "chevron.down").font(.caption2)
-                    }
-                    .foregroundStyle(.white)
+            if toolbarVerticalEdge != nil {
+                // On iPhone Duo (outer screen / inner landscape), symbol-backed items move into the
+                // 84 pt vertical bar, removing the horizontal top bar to give the photo more height.
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    exportMenu(edit, useSymbol: true)
+                    toolsMenu(edit, useSymbol: true)
                 }
-                .disabled(edit.isSaving)
+            } else {
+                ToolbarItem(placement: .principal) {
+                    toolsMenu(edit, useSymbol: false)
+                }
+                ToolbarItem(placement: .topBarTrailing) { exportMenu(edit, useSymbol: false) }
+                    .sharedBackgroundVisibility(.hidden)
             }
-            ToolbarItem(placement: .topBarTrailing) { exportMenu(edit) }
-                .sharedBackgroundVisibility(.hidden)
         }
         .sheet(isPresented: $showMixer) {
             NavigationStack {
@@ -272,7 +260,42 @@ struct DevelopView: View {
         }
     }
 
-    private func exportMenu(_ edit: DevelopModel) -> some View {
+    private func toolsMenu(_ edit: DevelopModel, useSymbol: Bool) -> some View {
+        Menu {
+            if let adjustment = edit.adjustment {
+                Section(edit.tool.displayName) {
+                    ForEach(edit.adjustments, id: \.self) { option in
+                        Button { edit.chooseAdjustment(option) } label: {
+                            if option == adjustment { Label(option.rawValue, systemImage: "checkmark") }
+                            else { Text(option.rawValue) }
+                        }
+                    }
+                }
+                Button("Reset \(adjustment.rawValue)") { edit.adjust(0) }
+            }
+            if edit.tool != .film && edit.isChanged(edit.tool) {
+                Button("Reset \(edit.tool.displayName)") { edit.reset(edit.tool) }
+            }
+            Section("More tools") {
+                Button("Effects", systemImage: EditTool.effects.symbol) { edit.tool = .effects }
+                Button("Lab", systemImage: EditTool.lab.symbol) { edit.tool = .lab }
+                Button("Color mixer", systemImage: "slider.horizontal.3") { showMixer = true }
+            }
+        } label: {
+            if useSymbol {
+                Label(edit.adjustment?.rawValue ?? edit.tool.displayName, systemImage: "slider.horizontal.3")
+            } else {
+                HStack(spacing: 5) {
+                    Text(edit.adjustment?.rawValue ?? edit.tool.displayName).lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+                .foregroundStyle(.white)
+            }
+        }
+        .disabled(edit.isSaving)
+    }
+
+    private func exportMenu(_ edit: DevelopModel, useSymbol: Bool) -> some View {
         Menu {
             if edit.isDirty {
                 Button("Save here", systemImage: "checkmark") { Task { await edit.save() } }
@@ -285,8 +308,13 @@ struct DevelopView: View {
                 ShareLink("Share JPEG…", item: shot.jpeg)
             }
         } label: {
-            if edit.isSaving { ProgressView().tint(Em.amber) }
-            else { Text("Save").foregroundStyle(Em.amber) }
+            if edit.isSaving {
+                ProgressView().tint(Em.amber)
+            } else if useSymbol {
+                Label("Save", systemImage: "checkmark").tint(Em.amber)
+            } else {
+                Text("Save").foregroundStyle(Em.amber)
+            }
         }
         .accessibilityLabel("Save and export")
         .disabled(edit.isSaving)
@@ -361,11 +389,24 @@ struct DevelopView: View {
     }
 
     private func adjustmentPanel(_ edit: DevelopModel) -> some View {
-        VStack(spacing: 0) {
-            Text(edit.adjustmentText)
-                .font(.title.monospacedDigit()).foregroundStyle(.white)
-                .frame(minHeight: 44)
+        let compactDuo = toolbarVerticalEdge != nil && horizontalSizeClass == .compact
+        return VStack(spacing: 0) {
+            if compactDuo, let name = edit.adjustment?.rawValue {
+                Button { edit.listPinned.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Text(name).font(Em.label).foregroundStyle(Em.inkMuted)
+                        Text(edit.adjustmentText).font(.title3.weight(.semibold).monospacedDigit()).foregroundStyle(.white)
+                    }
+                    .frame(minHeight: 36)
+                }
+                .buttonStyle(.plain)
                 .onTapGesture(count: 2) { edit.adjust(0) }
+            } else {
+                Text(edit.adjustmentText)
+                    .font(.title.monospacedDigit()).foregroundStyle(.white)
+                    .frame(minHeight: 44)
+                    .onTapGesture(count: 2) { edit.adjust(0) }
+            }
             AdjustmentScale(value: edit.adjustmentValue, limit: edit.adjustmentLimit,
                             step: edit.adjustmentStep, label: edit.adjustment?.rawValue ?? "",
                             readout: edit.adjustmentText, change: edit.adjust)
@@ -377,11 +418,12 @@ struct DevelopView: View {
                     .onEnded { _ in edit.movingRuler = false })
                 .onDisappear { edit.movingRuler = false }
         }
-        .padding(.horizontal, 18).padding(.top, 12)
+        .padding(.horizontal, 18).padding(.top, compactDuo ? 6 : 12)
     }
 
     private func editNavigation(_ edit: DevelopModel) -> some View {
         let primary: [EditTool] = [.film, .light, .colour, .crop]
+        let compactDuo = toolbarVerticalEdge != nil && horizontalSizeClass == .compact
         return HStack(spacing: 0) {
             ForEach(primary, id: \.self) { tool in
                 Button {
@@ -391,13 +433,13 @@ struct DevelopView: View {
                         edit.tool = tool
                     }
                 } label: {
-                    VStack(spacing: 5) {
+                    VStack(spacing: compactDuo ? 3 : 5) {
                         Image(systemName: tool == .colour ? "circle.grid.2x2" : tool.symbol)
-                            .font(.title2.weight(.light))
+                            .font(compactDuo ? .title3.weight(.light) : .title2.weight(.light))
                         Text(tool == .colour ? "Color" : tool.rawValue)
-                            .font(.subheadline).lineLimit(1).minimumScaleFactor(0.65)
+                            .font(compactDuo ? .caption : .subheadline).lineLimit(1).minimumScaleFactor(0.65)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 68)
+                    .frame(maxWidth: .infinity, minHeight: compactDuo ? 54 : 68)
                     .contentShape(.rect)
                 }
                 .foregroundStyle(edit.tool == tool ? Em.amber : .white)
@@ -405,7 +447,7 @@ struct DevelopView: View {
             }
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 6)
+        .padding(.vertical, compactDuo ? 2 : 6)
     }
 
     // MARK: Photo

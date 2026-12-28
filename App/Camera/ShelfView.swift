@@ -11,12 +11,14 @@ struct ShelfView: View {
     var live: LiveTiles? = nil
     /// Shown as a tab (no Done button) rather than a sheet.
     var embedded = false
+    var onOpenCamera: (() -> Void)? = nil
     /// Long-press › "Add to bag in place of …": swap a film into the bag.
     var onAddToBag: ((Stock, String) -> Void)? = nil
     let onChoose: (Stock) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
     @State private var query = ""
     @State private var group: String?
     /// Only the films that run the spectral engine.
@@ -92,11 +94,15 @@ struct ShelfView: View {
             .toolbar {
                 if !embedded {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                } else if toolbarVerticalEdge != nil, let onOpenCamera {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: onOpenCamera) { Label("Camera", systemImage: "chevron.down") }
+                    }
                 }
             }
             .toolbarBackground(.hidden, for: .navigationBar)
-            // As a tab there is nothing in the bar: give its height to the content.
-            .toolbar(embedded ? .hidden : .automatic, for: .navigationBar)
+            // On iPhone Duo, show the native bar so Back to Camera sits in the 84 pt vertical bar.
+            .toolbar(embedded && toolbarVerticalEdge == nil ? .hidden : .automatic, for: .navigationBar)
         }
         // Live while open; restarts when the filter changes so matching tiles render first.
         .task(id: "\(query)|\(group ?? "")|\(spectralOnly)|\(mood?.ids.joined() ?? "")") {

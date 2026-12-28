@@ -60,6 +60,7 @@ struct CameraSettingsSheet: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .environment(\.colorScheme, .dark)
+        .toolbarVerticalBehavior(.disabled)
         .presentationDetents([.large, .medium])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(Em.radiusXl)
